@@ -5,43 +5,41 @@
 // your eyes and chin. The page prints the numbers for you to paste here.
 // Press D any time to see these shapes drawn over your photo.
 //
-// Your photo itself is NOT stored here. `node tools/embed-photo.js photo/img.webp`
+// Your photo itself is NOT stored here. `node tools/embed-photo.js photo/pic.webp --reset`
 // writes it to my-portrait.js.
 window.PORTRAIT_SETTINGS = {
   // Eye centres and sizes, used for blinking and eyes that follow the cursor.
   eyes: [
-    { x: 0.395, y: 0.326, w: 0.054, h: 0.028 },
-    { x: 0.464, y: 0.314, w: 0.054, h: 0.028 }
+    { x: 0.458, y: 0.258, w: 0.064, h: 0.028 },
+    { x: 0.572, y: 0.285, w: 0.064, h: 0.028 }
   ],
   // Rough face oval (centre and half-size). Dark areas outside it are treated as hair.
-  face: { x: 0.432, y: 0.352, w: 0.092, h: 0.115 },
-  // Which way the wind blows the hair: x 1 = to the right, -1 = to the left; y -0.15 = slightly up.
-  wind: { x: 1, y: -0.15 },
+  face: { x: 0.512, y: 0.305, w: 0.145, h: 0.145 },
+  // Which way the wind blows the hair: x 1 = to the right, -1 = to the left; y -0.1 = slightly up.
+  wind: { x: 1, y: -0.1 },
   // Clothing area so the outfit breathes instead of blowing like hair.
   body: [
-    [[0.16, 0.45], [0.68, 0.45], [0.72, 1.0], [0.16, 1.0]]
+    [[0.02, 0.46], [0.95, 0.46], [0.98, 1.0], [0.02, 1.0]]
   ],
-  // Folded hands region and finger glints.
+  // Hand resting on chin + fluffy scrunchie region.
   hand: [
-    [0.30, 0.85], [0.38, 0.77], [0.51, 0.84], [0.49, 0.96], [0.31, 0.94]
+    [0.51, 0.42], [0.89, 0.44], [0.89, 0.65], [0.50, 0.57]
   ],
   fingers: [
-    [[0.39, 0.82], [0.36, 0.86], [0.33, 0.90]],
-    [[0.42, 0.83], [0.39, 0.88], [0.36, 0.92]],
-    [[0.45, 0.85], [0.43, 0.89], [0.40, 0.93]],
-    [[0.43, 0.90], [0.46, 0.92], [0.49, 0.94]]
+    [[0.64, 0.47], [0.57, 0.44], [0.54, 0.49]],
+    [[0.65, 0.50], [0.59, 0.48], [0.55, 0.55]]
   ],
-  // Isolate the portrait cleanly from studio walls & upper decor so the open sky shines behind.
+  // Softly dissolve complex indoor backgrounds & top ceiling glares into the night sky.
   backdrop: {
-    mode: "studio-cutout",
-    topShelfY: 0.228,
-    crownXMin: 0.33,
-    crownXMax: 0.53,
-    crownTopY: 0.172
+    mode: "portrait-vignette",
+    cx: 0.51,
+    cy: 0.32,
+    rx: 0.36,
+    ry: 0.29
   },
-  // Visible subject bounds (after background removal) so mobile & portrait screens frame her full-width.
-  subject: { cx: 0.44, w: 0.56, top: 0.18 },
-  // Sexy / flirty lines displayed in the sky above the portrait.
+  // Visible subject bounds for responsive framing on desktop and mobile.
+  subject: { cx: 0.50, w: 0.78, top: 0.07 },
+  // Sexy / flirty lines displayed as drone formations in the sky.
   skyLines: [
     "Even the stars get jealous when you look up.",
     "Careful — one smile from you and the whole sky forgets how to breathe.",
@@ -52,4 +50,4 @@ window.PORTRAIT_SETTINGS = {
   ]
 };
 
-window.PORTRAIT_SRC = "";   // filled in by my-portrait.js (or fallback to photo/img.webp)
+window.PORTRAIT_SRC = "";   // filled in by my-portrait.js

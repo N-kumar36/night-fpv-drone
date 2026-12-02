@@ -1,10 +1,10 @@
 /*
- * Night FPV Drone — Animated ASCII Portrait
- * -----------------------------------------
- * A Night FPV drone flies across a starry sky to write flirty lines in light,
- * then dives and sweeps a night-scanner beam down to materialize an animated
- * ASCII portrait out of the dark. Includes FPV goggles OSD, horizon banking,
- * WASD/Arrow/Mouse flight control, and a Night-Vision (NVG) toggle.
+ * Night Drone Light Show — Animated ASCII Portrait
+ * ------------------------------------------------
+ * Viewed from the ground looking up at a night sky event: glowing drones
+ * launch from a silhouetted hillside, arrange themselves into crisp flirty
+ * sky letters (morphing dynamically between messages), and fly into place
+ * to form a living, breathing ASCII portrait suspended in the night sky.
  *
  * Plain JavaScript, no libraries, no build step. MIT licensed.
  */
@@ -12,20 +12,20 @@
   "use strict";
 
   // ---------- Settings ----------
-  const RAMP = "  .:-~=+*?!7%8@0";
+  const RAMP = " .':,;clodxkO0KXNWM";
   const BG_RAMP = " .,:;~-";
   const STAR_GLYPHS = [".", "·", "*", "+", "✦"];
   const SCRAMBLE = "!<>-_\\/[]{}=+*^?#%@$&01";
   const FONT = "'Courier New', ui-monospace, Menlo, monospace";
-  const SKY_FONT = "'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif";
-  const CHAR_ASPECT = 0.6;
-  const CHAR_SIZE = 8.5;
-  const SKY_WRITE_START = 0.25;
-  const SKY_WRITE_DUR = 1.65;
-  const SCAN_START = 1.85;
-  const SCAN_DUR = 2.45;
-  const DRONE_FLY_SECONDS = 5.0;
-  const LINE_INTERVAL = 8.5;
+  const SKY_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+  const CHAR_ASPECT = 0.66;
+  const CHAR_SIZE = 5.4;
+  const LAUNCH_SECONDS = 1.65;
+  const SKY_WRITE_START = 0.2;
+  const SKY_MORPH_DUR = 1.35;
+  const PORTRAIT_FORM_START = 1.25;
+  const PORTRAIT_FORM_DUR = 2.6;
+  const LINE_INTERVAL = 9.0;
   const DEFAULT_SKY_LINES = [
     "Even the stars get jealous when you look up.",
     "Careful — one smile from you and the whole sky forgets how to breathe.",
@@ -40,8 +40,8 @@
   const ctx = canvas.getContext("2d");
 
   let settings = window.PORTRAIT_SETTINGS || {};
-  let theme = localStorage.getItem("ascii-theme") || "dark";      // "dark" | "paper"
-  let visionMode = localStorage.getItem("ascii-vision") || "starlight"; // "starlight" | "nvg"
+  let theme = localStorage.getItem("ascii-theme") || "dark";
+  let visionMode = localStorage.getItem("ascii-vision") || "starlight";
   let showHud = true;
   let image = null;
   let cells = [];
@@ -55,16 +55,14 @@
   let startTime = performance.now();
   let lineOffset = 0;
   let lastAutoStep = 0;
-  let lineWriteAt = SKY_WRITE_START;
-  let lineWriteDur = SKY_WRITE_DUR;
   let debug = false;
 
   const mouse = { x: 0, y: 0, sx: 0, sy: 0, active: false, presence: 0 };
   const gaze = { x: 0, y: 0 };
   const ripples = [];
-  const droneTrail = [];
+  const sparks = [];
   const keysDown = new Set();
-  const fpvPilot = { x: 0, y: 0, vx: 0, vy: 0, bank: 0 };
+  const viewerLook = { x: 0, y: 0, vx: 0, vy: 0 };
 
   const hash = (a, b, c = 0) => {
     const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
@@ -77,16 +75,40 @@
 
   const stars = Array.from({ length: 145 }, (_, i) => ({
     x: hash(i, 11, 3),
-    y: hash(i, 29, 7) * 0.78,
+    y: hash(i, 29, 7) * 0.82,
     glyph: STAR_GLYPHS[i % STAR_GLYPHS.length],
     size: 8.5 + (i % 5) * 2.1,
     phase: (i * 1.37) % 6.283,
     speed: 0.9 + (i % 7) * 0.35,
     hue: i % 5 === 0 ? "warm" : i % 3 === 0 ? "cool" : "pure"
   }));
-  const dust = Array.from({ length: 90 }, () => ({
-    x: Math.random(), y: Math.random(), s: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28,
+  const dust = Array.from({ length: 80 }, () => ({
+    x: Math.random(), y: Math.random() * 0.88, s: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28,
   }));
+
+  const DRONE_COLORS = ["#9be7ff", "#ffb3d9", "#ffe29a", "#ffffff"];
+  const showDrones = Array.from({ length: 28 }, (_, i) => ({
+    groundX: 0.14 + hash(i, 1, 9) * 0.72,
+    delay: hash(i, 2, 5) * 0.55,
+    targetX: i < 14 ? (0.08 + hash(i, 3, 7) * 0.16) : (0.76 + hash(i, 3, 7) * 0.16),
+    targetY: 0.22 + hash(i, 4, 2) * 0.54,
+    orbitR: 0.04 + hash(i, 5, 1) * 0.07,
+    orbitSpeed: (i % 2 === 0 ? 1 : -1) * (0.3 + hash(i, 6, 3) * 0.32),
+    phase: hash(i, 7, 4) * 6.283,
+    color: DRONE_COLORS[i % DRONE_COLORS.length],
+    trail: []
+  }));
+
+  const textState = {
+    lineIdx: -1,
+    morphStart: SKY_WRITE_START,
+    morphDur: SKY_MORPH_DUR,
+    rowsText: [],
+    fontSize: 22,
+    lineH: 30,
+    centerY: 90,
+    drones: []
+  };
 
   const pointInPoly = (x, y, poly) => {
     let inside = false;
@@ -105,18 +127,127 @@
     return theme === "dark" && visionMode === "nvg";
   }
 
-  function triggerLineWrite(tNow, dur = 1.25) {
-    lineWriteAt = tNow;
-    lineWriteDur = dur;
-    droneTrail.length = 0;
+  function spawnClickSparks(x, y, tNow) {
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + hash(i, tNow) * 0.4;
+      const spd = 45 + hash(i, 9, tNow) * 95;
+      sparks.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 18,
+        t: tNow,
+        life: 0.7 + hash(i, 3) * 0.45,
+        color: DRONE_COLORS[i % DRONE_COLORS.length]
+      });
+    }
+  }
+
+  // Sample the sky message on a spacious grid so each glowing drone dot reads crisply without blobbing.
+  function arrangeTextDrones(lineIdx, tNow, fromGround) {
+    const S = stage;
+    if (!S.w || !S.h) return;
+    const lines = getSkyLines();
+    const text = lines[((lineIdx % lines.length) + lines.length) % lines.length];
+    const compact = S.w < S.h;
+    const fontSize = compact
+      ? clamp(S.w * 0.056, 22, 28)
+      : clamp(Math.min(S.w * 0.03, S.h * 0.044), 24, 38);
+    const maxW = S.w * 0.88;
+    const lineH = fontSize * 1.42;
+
+    const off = document.createElement("canvas");
+    const octx = off.getContext("2d", { willReadFrequently: true });
+    octx.font = `600 ${fontSize}px ${SKY_FONT}`;
+
+    const words = text.split(" ");
+    const rowsText = [];
+    let current = "";
+    for (const w of words) {
+      const test = current ? `${current} ${w}` : w;
+      if (octx.measureText(test).width > maxW && current) { rowsText.push(current); current = w; }
+      else current = test;
+    }
+    if (current) rowsText.push(current);
+
+    const pad = 12;
+    const boxW = Math.ceil(Math.min(S.w * 0.94, Math.max(...rowsText.map((r) => octx.measureText(r).width)) + pad * 2));
+    const boxH = Math.ceil(rowsText.length * lineH + pad * 2);
+    off.width = Math.max(1, boxW);
+    off.height = Math.max(1, boxH);
+
+    octx.font = `600 ${fontSize}px ${SKY_FONT}`;
+    octx.textAlign = "center";
+    octx.textBaseline = "middle";
+    octx.fillStyle = "#ffffff";
+    rowsText.forEach((line, li) => {
+      const ly = boxH * 0.5 + (li - (rowsText.length - 1) * 0.5) * lineH;
+      octx.fillText(line, boxW * 0.5, ly);
+    });
+
+    const data = octx.getImageData(0, 0, boxW, boxH).data;
+    // Fine grid so individual drone points outline every letter cleanly on mobile and desktop.
+    const step = compact ? 1.85 : clamp(fontSize / 12.5, 1.9, 2.5);
+    const centerY = S.h * (compact ? 0.115 : 0.12);
+    const originX = S.w * 0.5 - boxW * 0.5;
+    const originY = centerY - boxH * 0.5;
+    const targets = [];
+
+    for (let y = 1; y < boxH - 1; y += step) {
+      for (let x = 1; x < boxW - 1; x += step) {
+        const ix = Math.round(x), iy = Math.round(y);
+        if (data[(iy * boxW + ix) * 4 + 3] > 125) {
+          targets.push({ tx: originX + x, ty: originY + y, u: x / boxW });
+        }
+      }
+    }
+
+    const prev = textState.drones;
+    const nextDrones = [];
+    const groundY = S.h * 0.93;
+
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      const seed = hash(i, lineIdx + 1, 13);
+      let sx, sy;
+      if (!fromGround && prev.length) {
+        const pick = prev[Math.floor((i / targets.length) * prev.length)];
+        sx = pick.x;
+        sy = pick.y;
+      } else {
+        sx = S.w * (0.16 + hash(i, 7, 3) * 0.68);
+        sy = groundY + hash(i, 9, 2) * 14;
+      }
+      nextDrones.push({
+        sx, sy,
+        tx: tgt.tx, ty: tgt.ty,
+        x: sx, y: sy,
+        px: sx, py: sy,
+        dx: sx, dy: sy,
+        u: tgt.u,
+        delay: fromGround ? tgt.u * 0.35 + seed * 0.22 : tgt.u * 0.32 + seed * 0.18,
+        seed,
+        color: DRONE_COLORS[i % DRONE_COLORS.length],
+        boost: 0
+      });
+    }
+
+    textState.lineIdx = lineIdx;
+    textState.rowsText = rowsText;
+    textState.fontSize = fontSize;
+    textState.lineH = lineH;
+    textState.centerY = centerY;
+    textState.morphStart = fromGround ? SKY_WRITE_START : tNow;
+    textState.morphDur = fromGround ? SKY_MORPH_DUR : 1.25;
+    textState.drones = nextDrones;
   }
 
   function nextSkyLine(tNow) {
     lineOffset += 1;
-    triggerLineWrite(tNow, 1.25);
+    const autoStep = Math.floor(Math.max(0, tNow) / LINE_INTERVAL);
+    arrangeTextDrones(autoStep + lineOffset, tNow, false);
   }
 
-  // ---------- Layout: portrait framed below the open sky ----------
+  // ---------- Layout: sky portrait rising above the ground horizon ----------
   function build() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = window.innerWidth, H = window.innerHeight;
@@ -124,19 +255,50 @@
     canvas.style.width = W + "px"; canvas.style.height = H + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     stage = { x: 0, y: 0, w: W, h: H };
+
+    const tNow = (performance.now() - startTime) / 1000;
+    const currentIdx = Math.floor(Math.max(0, tNow) / LINE_INTERVAL) + lineOffset;
+    arrangeTextDrones(currentIdx, tNow, tNow < 0.5);
+
     if (!image) return;
 
     const imgAspect = image.width / image.height;
-    const subj = settings.subject || { cx: 0.5, w: 0.85, top: 0 };
+    // Quick 72x72 pre-scan detects transparent PNG cutouts and the real subject bounds automatically.
+    const probeW = 72, probeH = 72;
+    const probe = document.createElement("canvas");
+    probe.width = probeW; probe.height = probeH;
+    const pctx = probe.getContext("2d", { willReadFrequently: true });
+    pctx.drawImage(image, 0, 0, probeW, probeH);
+    const ppx = pctx.getImageData(0, 0, probeW, probeH).data;
+    let borderAlpha0 = 0, borderTotal = 0, minX = 1, maxX = 0, minY = 1, maxY = 0;
+    for (let r = 0; r < probeH; r++) {
+      for (let c = 0; c < probeW; c++) {
+        const a = ppx[(r * probeW + c) * 4 + 3];
+        if (r === 0 || r === probeH - 1 || c === 0 || c === probeW - 1) {
+          borderTotal++;
+          if (a < 200) borderAlpha0++;
+        }
+        if (a >= 200) {
+          minX = Math.min(minX, c / probeW); maxX = Math.max(maxX, (c + 1) / probeW);
+          minY = Math.min(minY, r / probeH); maxY = Math.max(maxY, (r + 1) / probeH);
+        }
+      }
+    }
+    const hasAlphaBackdrop = borderAlpha0 > borderTotal * 0.25;
+    const subj = (hasAlphaBackdrop && maxX > minX)
+      ? { cx: (minX + maxX) * 0.5, w: Math.max(0.32, maxX - minX), top: minY }
+      : (settings.subject || { cx: 0.5, w: 0.85, top: 0 });
+
+    const groundY = stage.h * (W < H ? 0.90 : 0.89);
     const portraitH = W >= H
-      ? Math.min(stage.h * 0.86, (stage.w * 0.72) / (imgAspect * subj.w))
-      : Math.min(stage.h * 0.84, (stage.w * 0.90) / (imgAspect * subj.w));
-    const charTarget = W < H ? clamp(portraitH / 98, 5.6, 8.2) : CHAR_SIZE;
-    rows = clamp(Math.round(portraitH / charTarget), 48, 132);
+      ? Math.min(groundY * 0.86, (stage.w * 0.68) / (imgAspect * subj.w))
+      : Math.min(groundY * 0.84, (stage.w * 0.90) / (imgAspect * subj.w));
+    const charTarget = W < H ? clamp(portraitH / 138, 4.4, 5.6) : CHAR_SIZE;
+    rows = clamp(Math.round(portraitH / charTarget), 64, 175);
     cols = Math.round((rows * imgAspect) / CHAR_ASPECT);
     cellH = portraitH / rows; cellW = cellH * CHAR_ASPECT;
     offsetX = stage.x + stage.w * 0.5 - subj.cx * cols * cellW;
-    offsetY = stage.y + stage.h - rows * cellH + stage.h * 0.015;
+    offsetY = stage.y + groundY - rows * cellH + stage.h * 0.045;
     mouseRadius = Math.max(100, stage.h * 0.16);
 
     const off = document.createElement("canvas");
@@ -149,26 +311,40 @@
       const j = (clamp(r, 0, rows - 1) * cols + clamp(c, 0, cols - 1)) * 4;
       return (0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2]) / 255;
     };
-    const localMean = (c, r) => {
-      let sum = 0, n = 0;
-      for (let y = r - 2; y <= r + 2; y++) for (let x = c - 4; x <= c + 4; x++) { sum += lumAt(x, y); n++; }
-      return sum / n;
-    };
 
     const bd = settings.backdrop && typeof settings.backdrop === "object" ? settings.backdrop : null;
-    const studioMode = bd && bd.mode === "studio-cutout";
+    // Never apply color-key studio-cutout heuristics onto an image that already has an alpha cutout.
+    const studioMode = !hasAlphaBackdrop && bd && bd.mode === "studio-cutout";
+    const vignetteMode = !hasAlphaBackdrop && !studioMode && bd && bd.mode === "portrait-vignette";
     const topShelfY = bd?.topShelfY ?? 0.228;
     const crownXMin = bd?.crownXMin ?? 0.33;
     const crownXMax = bd?.crownXMax ?? 0.53;
     const crownTopY = bd?.crownTopY ?? 0.172;
 
+    // Only treat near-white border pixels as a backdrop if the top/side borders actually look like a white backdrop.
+    let whiteEdge = 0, topSideTotal = 0;
+    if (!hasAlphaBackdrop && !vignetteMode) {
+      for (let c = 0; c < cols; c++) {
+        const j = c * 4, sat = Math.max(px[j], px[j + 1], px[j + 2]) - Math.min(px[j], px[j + 1], px[j + 2]);
+        topSideTotal++; if (lumAt(c, 0) > 0.8 && sat < 30) whiteEdge++;
+      }
+      for (let r = 0; r < rows; r++) {
+        for (const c of [0, cols - 1]) {
+          const j = (r * cols + c) * 4, sat = Math.max(px[j], px[j + 1], px[j + 2]) - Math.min(px[j], px[j + 1], px[j + 2]);
+          topSideTotal++; if (lumAt(c, r) > 0.8 && sat < 30) whiteEdge++;
+        }
+      }
+    }
+    const hasWhiteBackdrop = !hasAlphaBackdrop && !vignetteMode && whiteEdge > topSideTotal * 0.25;
+
     const isBackdrop = (c, r) => {
       const j = (r * cols + c) * 4;
       const R = px[j], G = px[j + 1], B = px[j + 2], A = px[j + 3];
       if (A < 200) return true;
+      if (hasAlphaBackdrop || vignetteMode) return false;
       const sat = Math.max(R, G, B) - Math.min(R, G, B);
       const lum = lumAt(c, r);
-      if (lum > 0.8 && sat < 30) return true;
+      if (hasWhiteBackdrop && lum > 0.8 && sat < 30) return true;
       if (!studioMode) return false;
 
       const nx = c / cols, ny = r / rows;
@@ -185,7 +361,10 @@
 
     const bgMask = new Uint8Array(cols * rows);
     const stack = [];
-    for (let c = 0; c < cols; c++) stack.push(c, 0, c, rows - 1);
+    for (let c = 0; c < cols; c++) {
+      stack.push(c, 0);
+      if (!hasWhiteBackdrop) stack.push(c, rows - 1);
+    }
     for (let r = 0; r < rows; r++) stack.push(0, r, cols - 1, r);
     while (stack.length) {
       const r = stack.pop(), c = stack.pop();
@@ -194,6 +373,16 @@
       stack.push(c + 1, r, c - 1, r, c, r + 1, c, r - 1);
     }
     const bgAt = (c, r) => c < 0 || r < 0 || c >= cols || r >= rows ? r < rows : bgMask[r * cols + c];
+    const localMean = (c, r) => {
+      let sum = 0, n = 0;
+      for (let y = r - 2; y <= r + 2; y++) {
+        for (let x = c - 4; x <= c + 4; x++) {
+          if (x < 0 || y < 0 || x >= cols || y >= rows || bgMask[y * cols + x]) continue;
+          sum += lumAt(x, y); n++;
+        }
+      }
+      return n ? sum / n : lumAt(c, r);
+    };
 
     const hand = settings.hand && settings.hand.length > 2 ? settings.hand : null;
     const fingers = (settings.fingers || []).map((line) => line.map(([x, y]) => [x * cols, y * rows]));
@@ -218,21 +407,26 @@
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const i = (r * cols + c) * 4;
-        if (bgAt(c, r) || bgAt(c - 1, r) || bgAt(c + 1, r) || bgAt(c, r - 1) || bgAt(c, r + 1)) continue;
+        if (hasAlphaBackdrop ? bgAt(c, r) : (bgAt(c, r) || bgAt(c - 1, r) || bgAt(c + 1, r) || bgAt(c, r - 1) || bgAt(c, r + 1))) continue;
         const R = px[i], G = px[i + 1], B = px[i + 2];
         const base = lumAt(c, r);
         const detail = base - localMean(c, r);
         const inHand = hand && pointInPoly(c / cols, r / rows, hand);
-        const lum = clamp(base + detail * 1.6, 0, 1);
+        const fd = Math.hypot((c - fcx) / (face.w * cols), (r - fcy) / (face.h * rows));
+        const faceLift = fd < 1.05 ? (1 - fd / 1.05) * 0.06 : 0;
+        const lum = clamp(base + detail * 0.78 + faceLift, 0, 1);
 
         const cell = { c, r, R, G, B, lum };
-        const fd = Math.hypot((c - fcx) / (face.w * cols), (r - fcy) / (face.h * rows));
         const onBody = (settings.body || []).some((poly) => pointInPoly(c / cols, r / rows, poly));
         cell.hair = fd > 1 && lum < 0.33 && !onBody ? clamp((fd - 1) * 1.4, 0, 1) * smooth(fcy - face.h * rows, rows * 0.7, r) : 0;
         cell.body = r / rows;
-        // Materialize in sync with the Night FPV drone's downward laser scan beam.
-        cell.delay = SCAN_START + (r / rows) * (SCAN_DUR - 0.55) + clamp(fd / 4.2, 0, 0.3) + hash(c, r) * 0.22;
         cell.seed = hash(r, c, 7);
+        // Portrait drones launch from the hillside and fly upward into formation from face outward.
+        cell.delay = PORTRAIT_FORM_START + clamp(fd / 3.2, 0, 1) * (PORTRAIT_FORM_DUR - 0.85) + cell.seed * 0.38;
+        cell.launchDx = (hash(c, r, 19) - 0.5) * stage.w * 0.24;
+        cell.launchDy = (stage.h * 0.93 - (offsetY + r * cellH)) * (0.45 + hash(r, c, 23) * 0.4);
+        cell.swirl = (hash(c, r, 31) - 0.5) * 55;
+
         if (inHand && fingers.length) {
           let d1 = 1e9, d2 = 1e9, best = -1, along = 0;
           fingers.forEach((line, fi) => {
@@ -267,11 +461,7 @@
       if (grid[gr] && grid[gr][gc]) bg.skip[r * bg.cols + c] = 1;
     }
 
-    const sorted = cells.map((k) => k.lum).sort((a, b) => a - b);
-    const lo = sorted[Math.floor(sorted.length * 0.03)] || 0, hi = sorted[Math.floor(sorted.length * 0.97)] || 1;
-    for (const k of cells) if (!k.hand) k.lum = clamp((k.lum - lo) / (hi - lo || 1), 0, 1);
-
-    const FEATHER = studioMode ? clamp(Math.round(rows * 0.022), 1, 3) : Math.round(56 / cellH);
+    const FEATHER = (hasAlphaBackdrop || studioMode) ? clamp(Math.round(rows * 0.02), 1, 3) : clamp(Math.round(rows * 0.06), 4, 10);
     const dist = new Float32Array(cols * rows).fill(FEATHER);
     const queue = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
@@ -289,8 +479,31 @@
         if (j >= 0 && dist[j] > d) { dist[j] = d; queue.push(j); }
       }
     }
+
+    // Dissolve complex backgrounds (like indoor selfies) smoothly around the head & shoulders
+    // so there is never a hard rectangular box or corner light flare in the sky.
+    const useVignette = !hasAlphaBackdrop && !studioMode && (vignetteMode || !hasWhiteBackdrop);
+    const vcx = bd?.cx ?? face.x;
+    const vcy = bd?.cy ?? Math.max(0.24, face.y);
+    const vrx = bd?.rx ?? 0.36;
+    const vry = bd?.ry ?? 0.29;
+
     for (const k of cells) {
-      const f = smooth(0, FEATHER, dist[k.r * cols + k.c]);
+      let f = smooth(0, FEATHER, dist[k.r * cols + k.c]);
+      if (useVignette) {
+        const nx = k.c / cols, ny = k.r / rows;
+        const shoulderY = vcy + vry * 0.58;
+        let vf;
+        if (ny < shoulderY) {
+          const ed = Math.hypot((nx - vcx) / vrx, (ny - vcy) / vry);
+          vf = 1 - smooth(0.68, 1.24, ed);
+        } else {
+          const rxNow = vrx + smooth(shoulderY - 0.06, 0.76, ny) * 0.24;
+          vf = 1 - smooth(0.76, 1.15, Math.abs(nx - vcx) / rxNow);
+        }
+        vf *= smooth(0.01, 0.09, ny);
+        f = Math.min(f, vf);
+      }
       k.fade = f;
       if (k.hair) {
         const loose = f < 0.9;
@@ -299,7 +512,29 @@
       }
     }
 
-    addFlyaways(studioMode);
+    if (useVignette) {
+      cells = cells.filter((k) => {
+        if (k.fade >= 0.04) return true;
+        grid[k.r][k.c] = null;
+        return false;
+      });
+    }
+
+    // Normalize contrast purely over the visible subject core so background glares never crush facial tones.
+    const core = cells.filter((k) => k.fade > 0.35 && !k.hand);
+    const sorted = (core.length ? core : cells).map((k) => k.lum).sort((a, b) => a - b);
+    const lo = sorted[Math.floor(sorted.length * 0.03)] || 0, hi = sorted[Math.floor(sorted.length * 0.97)] || 1;
+    for (const k of cells) if (!k.hand) k.lum = clamp((k.lum - lo) / (hi - lo || 1), 0, 1);
+
+    // Refresh backdrop skip mask after vignette trimming.
+    bg.skip.fill(0);
+    for (let r = 0; r < bg.rows; r++) for (let c = 0; c < bg.cols; c++) {
+      const gc = Math.floor((stage.x + (c + 0.5) * bg.w - offsetX) / cellW);
+      const gr = Math.floor((stage.y + (r + 0.5) * bg.h - offsetY) / cellH);
+      if (grid[gr] && grid[gr][gc]) bg.skip[r * bg.cols + c] = 1;
+    }
+
+    if (!useVignette) addFlyaways(studioMode || hasAlphaBackdrop);
     applyTheme();
     buildEyes();
   }
@@ -354,13 +589,18 @@
           ch = a < Math.PI / 8 || a > (7 * Math.PI) / 8 ? "-" : a < (3 * Math.PI) / 8 ? "\\" : a < (5 * Math.PI) / 8 ? "|" : "/";
         }
         const strand = Math.floor((c + Math.sin(r * 0.08) * 2.5) / 1.5);
+        const seed = hash(r, c, 7);
         cells.push({
           c, r, R: R / n, G: G / n, B: B / n, lum: 0.3, wisp: ch,
           fade: clamp(cover * 2.2, 0.25, 0.85),
           hair: 1, strand, body: r / rows,
           sPhase: hash(strand, 1) * 6.283, sSpeed: 0.6 + hash(strand, 2) * 0.8,
           sAmp: (0.7 + hash(strand, 3) * 0.8) * (0.4 + 0.6 * smooth(face.x - 0.05, face.x + 0.3, c / cols)),
-          delay: SCAN_START + (r / rows) * (SCAN_DUR - 0.55) + 0.25 + hash(c, r) * 0.22, seed: hash(r, c, 7),
+          delay: PORTRAIT_FORM_START + PORTRAIT_FORM_DUR * 0.62 + seed * 0.4,
+          launchDx: (hash(c, r, 19) - 0.5) * stage.w * 0.24,
+          launchDy: (stage.h * 0.93 - (offsetY + r * cellH)) * 0.65,
+          swirl: (hash(c, r, 31) - 0.5) * 55,
+          seed
         });
       }
     }
@@ -372,10 +612,10 @@
     const nvg = isNvg();
     for (const cell of cells) {
       const { lum, R, G, B } = cell;
-      const n = clamp(((theme === "dark" ? lum : 1 - lum) - 0.04) / 0.92, 0, 1);
-      const ink = (0.2 + 0.8 * Math.pow(n, 0.85)) * (0.45 + 0.55 * cell.fade);
+      const n = clamp(((theme === "dark" ? lum : 1 - lum) - 0.03) / 0.94, 0, 1);
+      const ink = (0.14 + 0.86 * Math.pow(n, 0.90)) * (0.52 + 0.48 * cell.fade);
       cell.ink = ink;
-      cell.ch = cell.wisp || RAMP[clamp(Math.round(ink * (RAMP.length - 1)), 0, RAMP.length - 1)];
+      cell.ch = cell.wisp || RAMP[clamp(Math.round(ink * (RAMP.length - 1)), 1, RAMP.length - 1)];
 
       if (nvg) {
         const rr = (35 + ink * 145) | 0;
@@ -383,10 +623,10 @@
         const bb = (65 + ink * 110) | 0;
         cell.color = `rgb(${rr},${gg},${bb})`;
       } else {
-        const grey = (R + G + B) / 3, sat = 1.35;
+        const grey = (R + G + B) / 3, sat = 1.2;
         let r = grey + (R - grey) * sat, g = grey + (G - grey) * sat, b = grey + (B - grey) * sat;
         const m = Math.max(r, g, b, 1);
-        const value = theme === "dark" ? 120 + ink * 135 : 110 - ink * 100;
+        const value = theme === "dark" ? 112 + ink * 143 : 115 - ink * 105;
         r = clamp((r / m) * value, 0, 255) | 0; g = clamp((g / m) * value, 0, 255) | 0; b = clamp((b / m) * value, 0, 255) | 0;
         cell.color = `rgb(${r},${g},${b})`;
       }
@@ -415,7 +655,15 @@
           if (u * u + v * v <= 1) { cell.eye = { u, v }; list.push(cell); }
         }
       }
-      const lid = grid[Math.round(cy - ry - 1.5)]?.[Math.round(cx)] || list[0];
+      // Pick the brightest skin cell just above/below the eye so eyebrows never tint the eyelid.
+      let lid = list[0];
+      for (let r = Math.floor(cy - ry - 2); r <= Math.ceil(cy + ry + 2); r++) {
+        for (let c = Math.floor(cx - rx * 0.6); c <= Math.ceil(cx + rx * 0.6); c++) {
+          const cand = grid[r]?.[c];
+          if (!cand || cand.eye) continue;
+          if (!lid || cand.lum > lid.lum) lid = cand;
+        }
+      }
       for (const cell of list) cell.eye.lid = lid;
       return { cells: list, cx, cy, rx, ry };
     });
@@ -429,15 +677,13 @@
     return Math.max(one(local), hash(n, 9) > 0.7 ? one(local - 0.3) : 0);
   }
 
-  // ---------- Update pilot keyboard steering (Arrow keys) ----------
-  function stepPilot(motion) {
+  function stepLook(motion) {
     const fx = (keysDown.has("arrowright") ? 1 : 0) - (keysDown.has("arrowleft") ? 1 : 0);
     const fy = (keysDown.has("arrowdown") ? 1 : 0) - (keysDown.has("arrowup") ? 1 : 0);
-    fpvPilot.vx = fpvPilot.vx * 0.9 + fx * 1.4 * motion;
-    fpvPilot.vy = fpvPilot.vy * 0.9 + fy * 1.1 * motion;
-    fpvPilot.x = clamp(fpvPilot.x * 0.985 + fpvPilot.vx, -140, 140);
-    fpvPilot.y = clamp(fpvPilot.y * 0.985 + fpvPilot.vy, -90, 90);
-    fpvPilot.bank += (fx * 0.045 - fpvPilot.bank) * 0.12;
+    viewerLook.vx = viewerLook.vx * 0.88 + fx * 1.1 * motion;
+    viewerLook.vy = viewerLook.vy * 0.88 + fy * 0.9 * motion;
+    viewerLook.x = clamp(viewerLook.x * 0.985 + viewerLook.vx, -90, 90);
+    viewerLook.y = clamp(viewerLook.y * 0.985 + viewerLook.vy, -50, 50);
   }
 
   // ---------- Draw one frame ----------
@@ -450,11 +696,12 @@
     const nvg = isNvg();
     const S = stage;
 
-    // Auto-advance flirty sky lines and send the Night FPV drone across to write each new line.
     const autoStep = Math.floor(Math.max(0, t) / LINE_INTERVAL);
     if (autoStep > lastAutoStep) {
       lastAutoStep = autoStep;
-      triggerLineWrite(t, 1.35);
+      arrangeTextDrones(autoStep + lineOffset, t, false);
+    } else if (!textState.drones.length) {
+      arrangeTextDrones(autoStep + lineOffset, t, true);
     }
 
     ctx.fillStyle = nvg ? "#010904" : dark ? "#02040b" : "#eef3f8";
@@ -465,63 +712,55 @@
     mouse.sx += (mouse.x - mouse.sx) * 0.14;
     mouse.sy += (mouse.y - mouse.sy) * 0.14;
     mouse.presence += ((mouse.active ? 1 : 0) - mouse.presence) * 0.06;
-    stepPilot(motion);
+    stepLook(motion);
 
     const ptrNx = W > 0 ? clamp((mouse.sx - W / 2) / (W / 2), -1, 1) * mouse.presence : 0;
     const ptrNy = H > 0 ? clamp((mouse.sy - H / 2) / (H / 2), -1, 1) * mouse.presence : 0;
 
-    // Night FPV Flight Physics:
-    // High-altitude fast dive into hover + dynamic acro banking + subtle dive prop-wash shake.
-    const fly = calib && !calib.done ? 1 : easeInOut(t / DRONE_FLY_SECONDS);
-    const diveSpeed = Math.sin(fly * Math.PI) * (1 - fly * 0.4);
-    const hover = smooth(DRONE_FLY_SECONDS * 0.65, DRONE_FLY_SECONDS + 2.0, t);
-    const propShakeX = Math.sin(t * 53) * 1.4 * diveSpeed * motion;
-    const propShakeY = Math.cos(t * 61) * 1.1 * diveSpeed * motion;
-    const droneDiveY = S.h * 0.22 * (1 - fly) * motion;
-    const droneArcX = Math.sin((1 - fly) * Math.PI * 0.85) * S.w * 0.065 * motion;
-    const hoverX = (Math.sin(t * 0.24) * 9 + Math.cos(t * 0.14) * 5) * hover * motion;
-    const hoverY = (Math.cos(t * 0.2) * 6 + Math.sin(t * 0.33) * 3) * hover * motion;
+    const tiltUp = calib && !calib.done ? 1 : easeOut(t / 2.6);
+    const camX = (Math.sin(t * 0.18) * 6 - ptrNx * 14 - viewerLook.x * 0.65) * motion;
+    const camY = (-S.h * 0.06 * (1 - tiltUp) + Math.cos(t * 0.15) * 4 - ptrNy * 9 - viewerLook.y * 0.5) * motion;
 
-    const camX = droneArcX + hoverX + propShakeX - ptrNx * 22 * motion - fpvPilot.x;
-    const camY = droneDiveY + hoverY + propShakeY - ptrNy * 13 * motion - fpvPilot.y;
-    const roll = (-Math.sin((1 - fly) * Math.PI) * 0.052 + Math.sin(t * 0.21) * 0.009 * hover - ptrNx * 0.018 - fpvPilot.bank) * motion;
-
-    drawSky(t, motion, dark, nvg, camX, camY, diveSpeed);
+    drawSky(t, motion, dark, nvg, camX, camY);
     drawBackdrop(t, motion, dark, nvg, camX, camY);
-    const skyTextInfo = drawSkyLine(t, motion, dark, nvg, camX, camY);
 
-    if (!cells.length) {
-      if (showHud) drawDroneHud(t, fly, roll, diveSpeed, dark, nvg);
-      ctx.restore();
-      return;
-    }
+    for (let i = ripples.length - 1; i >= 0; i--) if (t - ripples[i].t > 2.5) ripples.splice(i, 1);
 
+    drawDroneTextShow(t, motion, dark, nvg, camX, camY);
+
+    if (cells.length) drawPortrait(t, motion, dark, nvg, camX, camY);
+    if (motion > 0) drawAmbientDrones(t, dark, nvg, camX, camY);
+    drawSparks(t, dark, nvg);
+
+    if (dark) drawBloom(W, H);
+    drawGround(t, dark, nvg, camX, camY);
+    if (showHud) drawEventHud(dark, nvg);
+    drawLens(t, dark, nvg);
+    ctx.restore();
+  }
+
+  // ---------- Portrait Drone Matrix (flies up from ground & shimmers smoothly) ----------
+  function drawPortrait(t, motion, dark, nvg, camX, camY) {
     const face = settings.face || { x: 0.5, y: 0.35 };
-    const eyeY = eyes.length ? eyes[0].cy / rows : face.y;
-    const intro = easeOut(t / (SCAN_START + SCAN_DUR));
     const fx = offsetX + face.x * cols * cellW;
-    const fy = offsetY + (eyeY + (face.y - eyeY) * intro) * rows * cellH;
-    const zoom = (1 + (1 - fly) * 0.26 * motion) *
-                 (1 + motion * 0.032 * hover * (0.5 - 0.5 * Math.cos(t * 0.17)));
+    const fy = offsetY + face.y * rows * cellH;
+    const zoom = 1 + motion * 0.02 * (0.5 - 0.5 * Math.cos(t * 0.16));
     const breathe = Math.sin(t * 1.25) * motion;
+    const skyFloatX = camX * 0.65 + Math.sin(t * 0.55) * 1.8 * motion;
+    const skyFloatY = camY * 0.65 + Math.cos(t * 0.48) * 2.4 * motion;
 
     ctx.save();
-    ctx.translate(fx + camX, fy + camY);
-    ctx.rotate(roll);
+    ctx.translate(fx + skyFloatX, fy + skyFloatY);
     ctx.scale(zoom, zoom);
     ctx.translate(-fx, -fy);
 
-    const cosR = Math.cos(-roll), sinR = Math.sin(-roll);
-    const toWorld = (sx, sy) => {
-      const dx = sx - (fx + camX), dy = sy - (fy + camY);
-      return [(dx * cosR - dy * sinR) / zoom + fx, (dx * sinR + dy * cosR) / zoom + fy];
-    };
+    const toWorld = (sx, sy) => [(sx - fx - skyFloatX) / zoom + fx, (sy - fy - skyFloatY) / zoom + fy];
     const [mx, my] = toWorld(mouse.sx, mouse.sy);
     const R = mouseRadius / zoom, pres = mouse.presence;
 
     if (pres > 0.01) {
       const spot = ctx.createRadialGradient(mx, my, 0, mx, my, R * 1.3);
-      spot.addColorStop(0, nvg ? `rgba(140,255,180,${0.14 * pres})` : dark ? `rgba(255,225,245,${0.12 * pres})` : `rgba(255,255,255,${0.5 * pres})`);
+      spot.addColorStop(0, nvg ? `rgba(140,255,180,${0.12 * pres})` : dark ? `rgba(255,225,245,${0.1 * pres})` : `rgba(255,255,255,${0.45 * pres})`);
       spot.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = spot;
       ctx.fillRect(mx - R * 1.3, my - R * 1.3, R * 2.6, R * 2.6);
@@ -536,28 +775,35 @@
     const blink = blinkAmount(t);
     const wind = settings.wind || { x: 1, y: 0 };
     const chestX = offsetX + cols * cellW * 0.5;
-
-    for (let i = ripples.length - 1; i >= 0; i--) if (t - ripples[i].t > 2.5) ripples.splice(i, 1);
     const rippleWorld = ripples.map((rp) => { const [x, y] = toWorld(rp.x, rp.y); return { x, y, age: t - rp.t }; });
 
-    ctx.font = `bold ${cellH * 1.1}px ${FONT}`;
-    ctx.textBaseline = "top";
+    // Periodic gentle starlight shimmer sweep across the sky portrait every ~6s.
+    const sweepCycle = t % 6.2;
+    const sweepPos = sweepCycle < 1.8 ? sweepCycle / 1.8 : -1;
+
+    ctx.font = `500 ${cellH * 1.24}px ${FONT}`;
+    ctx.textBaseline = "middle";
     let lastStyle = "";
     const glowing = [];
 
     for (const cell of cells) {
-      const p = (t - cell.delay) / 0.65;
+      const p = (t - cell.delay) / 1.05;
       if (p <= 0) continue;
       let ch = cell.ch, color = cell.color, alpha = cell.fade;
       let glow = 0;
-      if (p < 1) {
-        alpha *= p;
-        ch = SCRAMBLE[(Math.floor(t * 34 + cell.seed * 100)) % SCRAMBLE.length];
-        glow = (1 - p) * 0.75; // laser-creation edge ignites brightly
-      }
 
       let x = offsetX + cell.c * cellW;
-      let y = offsetY + cell.r * cellH;
+      let y = offsetY + (cell.r + 0.5) * cellH;
+
+      // Drones fly upward from the ground hillside into their exact portrait slot.
+      if (p < 1) {
+        const e = easeOut(p);
+        alpha *= smooth(0, 0.35, p);
+        x += (1 - e) * cell.launchDx + Math.sin((1 - e) * Math.PI) * cell.swirl;
+        y += (1 - e) * cell.launchDy;
+        ch = SCRAMBLE[(Math.floor(t * 28 + cell.seed * 100)) % SCRAMBLE.length];
+        glow = (1 - e) * 0.9;
+      }
 
       const lower = smooth(0.45, 1, cell.body);
       y -= breathe * 3.0 * lower;
@@ -583,11 +829,13 @@
       }
 
       if (cell.eye && p >= 1) {
-        const src = grid[cell.r - Math.round(gaze.y)]?.[cell.c - Math.round(gaze.x * 2)];
+        const src = grid[cell.r - Math.round(gaze.y * 0.5)]?.[cell.c - Math.round(gaze.x * 1.2)];
         if (src && src.eye && Math.abs(cell.eye.u) < 0.85) { ch = src.ch; color = src.color; }
-        const lidLine = -1 + 2.2 * blink;
-        if (cell.eye.v < lidLine - 0.35) { ch = cell.eye.lid.ch; color = cell.eye.lid.color; }
-        else if (cell.eye.v < lidLine + 0.35 && blink > 0.05) { ch = "-"; color = dark ? "#2a2a2a" : "#111"; }
+        if (blink > 0.04) {
+          const lidLine = -1 + 2.2 * blink + 0.16 * (1 - cell.eye.u * cell.eye.u);
+          if (cell.eye.v < lidLine - 0.28 && cell.eye.lid) { ch = cell.eye.lid.ch; color = cell.eye.lid.color; }
+          else if (cell.eye.v < lidLine + 0.28 && Math.abs(cell.eye.u) < 0.85) { ch = "-"; color = dark ? "#4a3335" : "#222"; }
+        }
       }
 
       if (pres > 0.01) {
@@ -613,7 +861,13 @@
         }
       }
 
-      if (p >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.996) glow = Math.max(glow, 0.6);
+      if (p >= 1 && sweepPos >= 0) {
+        const diag = (cell.c / cols * 0.5 + cell.r / rows * 0.5);
+        const band = 1 - Math.abs(diag - sweepPos) / 0.09;
+        if (band > 0) glow = Math.max(glow, band * 0.35 * motion);
+      }
+
+      if (p >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.995) glow = Math.max(glow, 0.65);
 
       if (ch === " ") continue;
       if (color + alpha !== lastStyle) {
@@ -635,9 +889,8 @@
       ctx.drawImage(image, offsetX, offsetY, cols * cellW, rows * cellH);
       ctx.globalAlpha = 1;
       ctx.strokeStyle = "lime"; ctx.lineWidth = 1;
-      const f = settings.face || {};
       ctx.beginPath();
-      ctx.ellipse(offsetX + f.x * cols * cellW, offsetY + f.y * rows * cellH, f.w * cols * cellW, f.h * rows * cellH, 0, 0, 6.29);
+      ctx.ellipse(offsetX + face.x * cols * cellW, offsetY + face.y * rows * cellH, face.w * cols * cellW, face.h * rows * cellH, 0, 0, 6.29);
       for (const e of eyes) { ctx.moveTo(offsetX + (e.cx + e.rx) * cellW, offsetY + e.cy * cellH); ctx.ellipse(offsetX + e.cx * cellW, offsetY + e.cy * cellH, e.rx * cellW, e.ry * cellH, 0, 0, 6.29); }
       for (const poly of settings.body || []) {
         poly.forEach(([hx, hy], i) => ctx[i ? "lineTo" : "moveTo"](offsetX + hx * cols * cellW, offsetY + hy * rows * cellH));
@@ -653,42 +906,36 @@
       ctx.stroke();
     }
     ctx.restore();
-
-    // Animated Night FPV Drone light-craft creating the sky text & scanning the portrait.
-    if (motion > 0) drawFpvCreatorDrone(t, skyTextInfo, dark, nvg, camX, camY);
-
-    if (dark) drawBloom(W, H);
-    if (showHud) drawDroneHud(t, fly, roll, diveSpeed, dark, nvg);
-    drawLens(t, dark, nvg);
-    ctx.restore();
   }
 
-  // ---------- Deep Night Sky + Stars + Speed Streaks ----------
-  function drawSky(t, motion, dark, nvg, camX, camY, diveSpeed) {
+  // ---------- Night Sky & Event Searchlights ----------
+  function drawSky(t, motion, dark, nvg, camX, camY) {
     const S = stage;
     const grad = ctx.createLinearGradient(0, S.y, 0, S.y + S.h);
     if (nvg) {
       grad.addColorStop(0, "#010904");
-      grad.addColorStop(0.45, "#03190b");
-      grad.addColorStop(1, "#020e06");
+      grad.addColorStop(0.55, "#031b0c");
+      grad.addColorStop(0.88, "#072914");
+      grad.addColorStop(1, "#020b05");
     } else if (dark) {
       grad.addColorStop(0, "#02040b");
-      grad.addColorStop(0.32, "#070c20");
-      grad.addColorStop(0.68, "#141028");
-      grad.addColorStop(1, "#090710");
+      grad.addColorStop(0.38, "#070d22");
+      grad.addColorStop(0.76, "#18132e");
+      grad.addColorStop(0.92, "#241932");
+      grad.addColorStop(1, "#05060c");
     } else {
-      grad.addColorStop(0, "#dce8f5");
-      grad.addColorStop(0.4, "#edf1f7");
-      grad.addColorStop(1, "#f7e8e3");
+      grad.addColorStop(0, "#d2e2f4");
+      grad.addColorStop(0.55, "#edf2f7");
+      grad.addColorStop(0.9, "#f8e5dd");
+      grad.addColorStop(1, "#dce1e8");
     }
     ctx.fillStyle = grad;
     ctx.fillRect(S.x, S.y, S.w, S.h);
 
-    const px = camX * 0.22, py = camY * 0.25;
-    const haloX = S.w * 0.5 + px, haloY = S.h * 0.14 + py;
+    const haloX = S.w * 0.5 + camX * 0.25, haloY = S.h * 0.14 + camY * 0.25;
     const halo = ctx.createRadialGradient(haloX, haloY, 0, haloX, haloY, Math.max(S.w, S.h) * 0.42);
-    halo.addColorStop(0, nvg ? "rgba(80, 255, 140, 0.14)" : dark ? "rgba(255, 130, 175, 0.14)" : "rgba(255, 190, 170, 0.35)");
-    halo.addColorStop(0.45, nvg ? "rgba(30, 180, 110, 0.06)" : dark ? "rgba(110, 145, 255, 0.08)" : "rgba(180, 205, 240, 0.18)");
+    halo.addColorStop(0, nvg ? "rgba(80, 255, 140, 0.11)" : dark ? "rgba(255, 130, 175, 0.11)" : "rgba(255, 190, 170, 0.28)");
+    halo.addColorStop(0.45, nvg ? "rgba(30, 180, 110, 0.05)" : dark ? "rgba(110, 145, 255, 0.06)" : "rgba(180, 205, 240, 0.15)");
     halo.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = halo;
     ctx.fillRect(S.x, S.y, S.w, S.h);
@@ -700,9 +947,9 @@
       const twinkle = 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(t * st.speed * motion + st.phase));
       const sx = ((st.x * S.w + starPx) % S.w + S.w) % S.w;
       const sy = st.y * S.h + starPy * 0.6;
-      if (sy < -10 || sy > S.h) continue;
+      if (sy < -10 || sy > S.h * 0.92) continue;
       ctx.font = `${st.size}px ${FONT}`;
-      ctx.globalAlpha = twinkle * (dark ? 0.85 : 0.38);
+      ctx.globalAlpha = twinkle * (dark ? 0.85 : 0.36);
       ctx.fillStyle = nvg
         ? "#8effb4"
         : dark
@@ -711,26 +958,27 @@
       ctx.fillText(st.glyph, sx, sy);
     }
 
-    // Subtle FPV wind/speed streaks during the high-speed dive.
-    if (diveSpeed > 0.08 && motion > 0) {
-      ctx.save();
-      ctx.strokeStyle = nvg ? "rgba(140, 255, 180, 0.16)" : dark ? "rgba(185, 215, 255, 0.14)" : "rgba(60, 70, 90, 0.12)";
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 18; i++) {
-        const ang = (i / 18) * Math.PI * 2 + 0.2;
-        const r0 = Math.min(S.w, S.h) * (0.28 + hash(i, 4) * 0.24);
-        const r1 = r0 + 40 + diveSpeed * 90;
-        const cx = S.w * 0.5 + camX * 0.2, cy = S.h * 0.45 + camY * 0.2;
-        ctx.globalAlpha = diveSpeed * 0.6;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
-        ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
-        ctx.stroke();
-      }
-      ctx.restore();
+    const beams = [
+      { bx: S.w * 0.24, tx: S.w * 0.40 + camX * 0.3, w: S.w * 0.13 },
+      { bx: S.w * 0.76, tx: S.w * 0.60 + camX * 0.3, w: S.w * 0.13 }
+    ];
+    const bAlpha = smooth(0, 2.2, t) * (dark ? 0.042 : 0.07);
+    for (let i = 0; i < beams.length; i++) {
+      const b = beams[i];
+      const sway = Math.sin(t * 0.28 + i * 2.1) * S.w * 0.04;
+      const bGrad = ctx.createLinearGradient(b.bx, S.h * 0.92, b.tx + sway, S.h * 0.12);
+      bGrad.addColorStop(0, nvg ? `rgba(110, 255, 165, ${bAlpha * 1.4})` : dark ? `rgba(170, 205, 255, ${bAlpha * 1.3})` : `rgba(255, 255, 255, ${bAlpha})`);
+      bGrad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = bGrad;
+      ctx.beginPath();
+      ctx.moveTo(b.bx - 14, S.h * 0.93);
+      ctx.lineTo(b.bx + 14, S.h * 0.93);
+      ctx.lineTo(b.tx + sway + b.w, S.h * 0.06);
+      ctx.lineTo(b.tx + sway - b.w, S.h * 0.06);
+      ctx.closePath();
+      ctx.fill();
     }
 
-    // Shooting star streaking across the upper sky.
     const cycle = 5.4;
     const idx = Math.floor(t / cycle);
     const local = t - idx * cycle;
@@ -759,234 +1007,181 @@
     ctx.globalAlpha = 1;
   }
 
-  // ---------- Sky Flirty Text (created letter-by-letter by the Night FPV Drone) ----------
-  function drawSkyLine(t, motion, dark, nvg, camX, camY) {
-    const S = stage;
-    const lines = getSkyLines();
-    const elapsed = Math.max(0, t);
-    const autoStep = Math.floor(elapsed / LINE_INTERVAL);
-    const idx = (autoStep + lineOffset) % lines.length;
-    const text = lines[idx];
+  // ---------- Crisp Drone-Arranged Sky Text ----------
+  function drawDroneTextShow(t, motion, dark, nvg, camX, camY) {
+    const drones = textState.drones;
+    if (!drones.length) return;
 
-    const writeProg = calib && !calib.done ? 1 : clamp((t - lineWriteAt) / lineWriteDur, 0, 1);
-    const fadeOut = 1 - smooth(LINE_INTERVAL - 0.9, LINE_INTERVAL, elapsed - autoStep * LINE_INTERVAL);
-    const alpha = clamp(smooth(0, 0.12, writeProg) * fadeOut, 0, 1);
-
-    const y = S.h * 0.125 + camY * 0.52;
-    const x = S.w * 0.5 + camX * 0.34;
-    const fontSize = S.w < S.h
-      ? clamp(S.w * 0.044, 17, 26)
-      : clamp(Math.min(S.w * 0.025, S.h * 0.034), 16, 30);
+    const px = camX * 0.42, py = camY * 0.52;
+    const sweepT = (t % 6.2) < 1.6 ? (t % 6.2) / 1.6 : -1;
+    const settled = calib && !calib.done ? 1 : smooth(0.55, 1.0, (t - textState.morphStart) / textState.morphDur);
 
     ctx.save();
-    ctx.font = `italic 500 ${fontSize}px ${SKY_FONT}`;
-    const maxW = S.w * 0.82;
-    const words = text.split(" ");
-    const rowsText = [];
-    let current = "";
-    for (const w of words) {
-      const test = current ? `${current} ${w}` : w;
-      if (ctx.measureText(test).width > maxW && current) { rowsText.push(current); current = w; }
-      else current = test;
-    }
-    if (current) rowsText.push(current);
-
-    const lineH = fontSize * 1.38;
-    const startY = y - ((rowsText.length - 1) * lineH) / 2;
-    const totalChars = rowsText.reduce((s, r) => s + r.length, 0);
-    const revealedCount = Math.floor(writeProg * totalChars);
-    let maxLineW = 0;
-    for (const line of rowsText) maxLineW = Math.max(maxLineW, ctx.measureText(line).width);
-
-    // Track the active writing tip (used to steer the Night FPV Drone across the text!).
-    let tipX = x + maxLineW * 0.5, tipY = startY;
-    let remaining = revealedCount;
-
-    if (alpha > 0.01) {
-      ctx.textAlign = "left";
+    // Crisp luminous core fades in smoothly once the drones lock into letter formation.
+    if (settled > 0.01 && textState.rowsText.length) {
+      ctx.save();
+      ctx.font = `600 ${textState.fontSize}px ${SKY_FONT}`;
+      ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.shadowColor = nvg ? "rgba(80, 255, 145, 0.78)" : dark ? "rgba(255, 150, 200, 0.72)" : "rgba(120, 70, 110, 0.25)";
-      ctx.shadowBlur = dark ? 18 : 6;
-      ctx.fillStyle = nvg ? "#d4ffe3" : dark ? "#fff3f8" : "#221a29";
-      ctx.globalAlpha = alpha * (0.9 + 0.1 * Math.sin(t * 2.1 * motion));
-
-      rowsText.forEach((line, li) => {
-        const lw = ctx.measureText(line).width;
-        const lx = x - lw * 0.5;
-        const ly = startY + li * lineH;
-        const take = clamp(remaining, 0, line.length);
-        remaining -= line.length;
-        if (take > 0) {
-          const shown = line.slice(0, take);
-          ctx.fillText(shown, lx, ly);
-          if (take <= line.length && writeProg < 1) {
-            tipX = lx + ctx.measureText(shown).width;
-            tipY = ly;
-          }
-          // Brief scrambling sparkle on the newest character being forged by the drone.
-          if (writeProg < 1 && take > 0 && take < line.length) {
-            const spark = SCRAMBLE[Math.floor(t * 45) % SCRAMBLE.length];
-            ctx.fillStyle = nvg ? "#8bffb4" : "#ffd0e8";
-            ctx.fillText(spark, lx + ctx.measureText(shown).width + 2, ly);
-            ctx.fillStyle = nvg ? "#d4ffe3" : dark ? "#fff3f8" : "#221a29";
-          }
-        } else if (li === 0 && writeProg < 1) {
-          tipX = lx; tipY = ly;
-        }
+      ctx.shadowColor = nvg ? "rgba(110, 255, 165, 0.7)" : dark ? "rgba(255, 170, 215, 0.6)" : "rgba(70, 50, 90, 0.2)";
+      ctx.shadowBlur = dark ? 10 : 4;
+      ctx.fillStyle = nvg ? "#cbffdd" : dark ? "#fff3f8" : "#221a29";
+      ctx.globalAlpha = settled * (dark ? 0.56 : 0.78);
+      textState.rowsText.forEach((line, li) => {
+        const ly = textState.centerY + (li - (textState.rowsText.length - 1) * 0.5) * textState.lineH + py;
+        ctx.fillText(line, stage.w * 0.5 + px, ly);
       });
+      ctx.restore();
+    }
 
-      if (writeProg > 0.75) {
-        const ornAlpha = smooth(0.75, 1, writeProg) * alpha;
-        ctx.shadowBlur = 0;
-        ctx.textAlign = "center";
-        ctx.font = `${Math.max(11, fontSize * 0.48)}px ${FONT}`;
-        ctx.fillStyle = nvg ? "rgba(145, 255, 185, 0.78)" : dark ? "rgba(255, 205, 228, 0.72)" : "rgba(70, 50, 90, 0.55)";
-        ctx.globalAlpha = ornAlpha * 0.75;
-        const halfSpan = Math.min(S.w * 0.46, maxLineW * 0.5 + 32);
-        ctx.fillText("✦  ·  *", x - halfSpan, startY);
-        ctx.fillText("*  ·  ✦", x + halfSpan, startY);
+    let movingAny = false;
+    for (let i = 0; i < drones.length; i++) {
+      const d = drones[i];
+      const localT = calib && !calib.done ? 1 : clamp((t - textState.morphStart - d.delay) / (textState.morphDur * 0.72), 0, 1);
+      const u = easeInOut(localT);
+      d.px = d.x;
+      d.py = d.y;
 
-        const subY = startY + rowsText.length * lineH * 0.5 + 18;
-        const lineGrad = ctx.createLinearGradient(x - 110, subY, x + 110, subY);
-        lineGrad.addColorStop(0, "rgba(255,255,255,0)");
-        lineGrad.addColorStop(0.5, nvg ? "rgba(130,255,175,0.5)" : dark ? "rgba(255,190,220,0.45)" : "rgba(60,40,80,0.3)");
-        lineGrad.addColorStop(1, "rgba(255,255,255,0)");
-        ctx.strokeStyle = lineGrad;
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(x - 110, subY); ctx.lineTo(x + 110, subY); ctx.stroke();
+      const swirl = Math.sin(u * Math.PI) * (d.seed > 0.5 ? 1 : -1) * 26;
+      const hoverX = Math.sin(t * 2.1 * motion + d.seed * 6.28) * 0.22 * u * motion;
+      const hoverY = Math.cos(t * 1.8 * motion + d.seed * 9.42) * 0.22 * u * motion;
+      d.x = d.sx + (d.tx - d.sx) * u + swirl;
+      d.y = d.sy + (d.ty - d.sy) * u - Math.sin(u * Math.PI) * 16;
+
+      d.dx = d.x + px + hoverX;
+      d.dy = d.y + py + hoverY;
+
+      let boost = 0;
+      if (mouse.presence > 0.05) {
+        const md = Math.hypot(d.dx - mouse.sx, d.dy - mouse.sy);
+        if (md < 105) boost = (1 - md / 105) * 0.65 * mouse.presence;
       }
-    }
-    ctx.restore();
+      for (const rp of ripples) {
+        const rad = (t - rp.t) * 420;
+        const rd = Math.hypot(d.dx - rp.x, d.dy - rp.y);
+        const band = 1 - Math.abs(rd - rad) / 48;
+        if (band > 0) boost = Math.max(boost, band * (1 - (t - rp.t) / 2.5));
+      }
+      if (sweepT >= 0 && u >= 1) {
+        const sb = 1 - Math.abs(d.u - sweepT) / 0.12;
+        if (sb > 0) boost = Math.max(boost, sb * 0.45);
+      }
+      d.boost = boost;
 
-    return {
-      writing: writeProg < 1,
-      writeProg,
-      startX: x - maxLineW * 0.55,
-      endX: x + maxLineW * 0.55,
-      tipX,
-      tipY: tipY - 14,
-      skyY: startY
-    };
-  }
-
-  // ---------- Animated Night FPV Drone (writes sky text + laser-scans portrait) ----------
-  function drawFpvCreatorDrone(t, skyInfo, dark, nvg, camX, camY) {
-    const S = stage;
-    const scanning = t >= SCAN_START - 0.15 && t <= SCAN_START + SCAN_DUR + 0.45;
-    const writing = skyInfo.writing;
-
-    let dx = 0, dy = 0, bank = 0, visible = false;
-    let scanTargetY = null;
-
-    if (writing) {
-      visible = true;
-      dx = skyInfo.tipX + 6;
-      dy = skyInfo.tipY - 18 + Math.sin(t * 9) * 2.5;
-      bank = 0.22 + Math.sin(t * 7) * 0.05;
-    } else if (scanning) {
-      visible = true;
-      const sp = clamp((t - SCAN_START) / SCAN_DUR, 0, 1);
-      // Drone swoops in a graceful night patrol arc above/beside the portrait while scanning down.
-      const sweep = Math.sin(sp * Math.PI * 2.4);
-      dx = S.w * 0.5 + sweep * Math.min(S.w * 0.26, 230) + camX * 0.6;
-      dy = offsetY + sp * rows * cellH * 0.42 - 36 + camY * 0.6;
-      bank = Math.cos(sp * Math.PI * 2.4) * 0.26;
-      scanTargetY = offsetY + sp * rows * cellH + camY;
-    } else {
-      // Fade trail gently when parked off-frame.
-      if (droneTrail.length) droneTrail.shift();
-      return;
-    }
-
-    if (visible) {
-      droneTrail.push({ x: dx, y: dy });
-      if (droneTrail.length > 24) droneTrail.shift();
-    }
-
-    ctx.save();
-    // Neon FPV contrail behind the drone.
-    if (droneTrail.length > 1) {
-      for (let i = 1; i < droneTrail.length; i++) {
-        const a = i / droneTrail.length;
-        ctx.strokeStyle = nvg ? `rgba(110, 255, 165, ${a * 0.6})` : `rgba(255, 130, 195, ${a * 0.65})`;
-        ctx.lineWidth = 1.2 + a * 2.2;
+      if (u > 0.01 && u < 0.99) {
+        movingAny = true;
+        ctx.strokeStyle = nvg ? "rgba(130, 255, 175, 0.35)" : d.color;
+        ctx.globalAlpha = (1 - u) * 0.45;
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(droneTrail[i - 1].x, droneTrail[i - 1].y);
-        ctx.lineTo(droneTrail[i].x, droneTrail[i].y);
+        ctx.moveTo(d.px + px, d.py + py);
+        ctx.lineTo(d.dx, d.dy);
         ctx.stroke();
       }
     }
 
-    // Laser beam writing the sky text OR volumetric LiDAR scan curtain creating the portrait.
-    if (writing) {
-      const bGrad = ctx.createLinearGradient(dx, dy, skyInfo.tipX, skyInfo.tipY + 14);
-      bGrad.addColorStop(0, nvg ? "rgba(150,255,190,0.8)" : "rgba(255,190,225,0.85)");
-      bGrad.addColorStop(1, "rgba(255,255,255,0.1)");
-      ctx.strokeStyle = bGrad;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(dx, dy + 4); ctx.lineTo(skyInfo.tipX, skyInfo.tipY + 14); ctx.stroke();
-    } else if (scanTargetY !== null) {
-      const subj = settings.subject || { cx: 0.5, w: 0.9 };
-      const lx0 = offsetX + (subj.cx - subj.w * 0.55) * cols * cellW + camX;
-      const lx1 = offsetX + (subj.cx + subj.w * 0.55) * cols * cellW + camX;
-      const fan = ctx.createLinearGradient(dx, dy, dx, scanTargetY);
-      fan.addColorStop(0, nvg ? "rgba(120,255,170,0.22)" : "rgba(130,210,255,0.2)");
-      fan.addColorStop(1, nvg ? "rgba(120,255,170,0.03)" : "rgba(255,150,205,0.04)");
-      ctx.fillStyle = fan;
+    const activeDrones = t >= textState.morphStart || (calib && !calib.done);
+    if (activeDrones) {
+      // Tight colored LED halos around each drone node on top of the letter strokes.
+      for (let i = 0; i < drones.length; i++) {
+        const d = drones[i];
+        const twinkle = 0.72 + 0.28 * Math.sin(t * 4.5 * motion + d.seed * 12);
+        ctx.fillStyle = nvg ? "#74ffaa" : dark ? d.color : "#3c2f4d";
+        ctx.globalAlpha = (0.14 + d.boost * 0.35) * twinkle * (dark ? 1 : 0.36);
+        const hr = 1.5 + d.boost * 1.6;
+        ctx.fillRect(d.dx - hr, d.dy - hr, hr * 2, hr * 2);
+      }
+
+      // Crisp bright drone cores batched in one draw call.
+      ctx.fillStyle = nvg ? "#e2ffec" : dark ? "#fff8fc" : "#1c1526";
+      ctx.globalAlpha = dark ? 0.92 : 0.85;
       ctx.beginPath();
-      ctx.moveTo(dx, dy + 4);
-      ctx.lineTo(lx0, scanTargetY);
-      ctx.lineTo(lx1, scanTargetY);
-      ctx.closePath();
+      for (let i = 0; i < drones.length; i++) {
+        const d = drones[i];
+        const r = movingAny ? 1.1 : 0.82 + d.boost * 0.65;
+        ctx.moveTo(d.dx + r, d.dy);
+        ctx.arc(d.dx, d.dy, r, 0, Math.PI * 2);
+      }
       ctx.fill();
-
-      // Active glowing scan line across the portrait width.
-      const lineGrad = ctx.createLinearGradient(lx0, scanTargetY, lx1, scanTargetY);
-      lineGrad.addColorStop(0, "rgba(255,255,255,0)");
-      lineGrad.addColorStop(0.5, nvg ? "rgba(150,255,190,0.85)" : "rgba(190,235,255,0.85)");
-      lineGrad.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.strokeStyle = lineGrad;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(lx0, scanTargetY); ctx.lineTo(lx1, scanTargetY); ctx.stroke();
-    }
-
-    // Night FPV Quadcopter silhouette + spinning props + red/green/cyan nav LEDs.
-    ctx.translate(dx, dy);
-    ctx.rotate(bank);
-    const arm = 14;
-    ctx.strokeStyle = dark ? "#cfd8ef" : "#242838";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-arm, -arm * 0.42); ctx.lineTo(arm, arm * 0.42);
-    ctx.moveTo(-arm, arm * 0.42); ctx.lineTo(arm, -arm * 0.42);
-    ctx.stroke();
-
-    // Central FPV chassis & camera pod.
-    ctx.fillStyle = nvg ? "#9bffbe" : "#ffffff";
-    ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 3.2, 0, 0, Math.PI * 2); ctx.fill();
-
-    // Spinning rotor discs + port (red) / starboard (green/cyan) strobes.
-    const motors = [[-arm, -arm * 0.42], [arm, -arm * 0.42], [-arm, arm * 0.42], [arm, arm * 0.42]];
-    const spin = t * 28;
-    for (let m = 0; m < motors.length; m++) {
-      const [mx, my] = motors[m];
-      ctx.strokeStyle = nvg ? "rgba(160,255,195,0.55)" : "rgba(200,230,255,0.55)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(mx, my, 6.5, spin + m, spin + m + Math.PI * 1.45);
-      ctx.stroke();
-
-      // Nav LEDs: left red, right cyan/emerald.
-      const strobe = 0.55 + 0.45 * Math.sin(t * 16 + m);
-      ctx.fillStyle = mx < 0 ? `rgba(255, 70, 95, ${strobe})` : `rgba(90, 255, 200, ${strobe})`;
-      ctx.beginPath(); ctx.arc(mx, my, 2.1, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
 
+  // ---------- Perimeter Show Drones (launching from ground & framing the sky portrait) ----------
+  function drawAmbientDrones(t, dark, nvg, camX, camY) {
+    const S = stage;
+    const groundLaunchY = S.h * 0.93;
+
+    for (let i = 0; i < showDrones.length; i++) {
+      const d = showDrones[i];
+      const u = easeInOut((t - d.delay) / LAUNCH_SECONDS);
+      if (u <= 0) continue;
+
+      const gx = S.w * d.groundX + camX * 1.1;
+      const gy = groundLaunchY + camY * 0.9;
+      const tx = S.w * d.targetX + Math.cos(t * d.orbitSpeed + d.phase) * S.w * d.orbitR + camX * 0.65;
+      const ty = S.h * d.targetY + Math.sin(t * d.orbitSpeed * 0.8 + d.phase) * S.h * (d.orbitR * 0.65) + camY * 0.65;
+
+      const arc = Math.sin(u * Math.PI) * (i % 2 === 0 ? 1 : -1) * S.w * 0.05;
+      const dx = gx + (tx - gx) * u + arc;
+      const dy = gy + (ty - gy) * u;
+
+      if (t < LAUNCH_SECONDS + 1.0) {
+        d.trail.push({ x: dx, y: dy });
+        if (d.trail.length > 14) d.trail.shift();
+      } else if (d.trail.length) {
+        d.trail.shift();
+      }
+
+      if (d.trail.length > 1) {
+        for (let k = 1; k < d.trail.length; k++) {
+          const a = k / d.trail.length;
+          ctx.strokeStyle = nvg ? `rgba(130, 255, 175, ${a * 0.4})` : d.color;
+          ctx.globalAlpha = a * 0.35;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(d.trail[k - 1].x, d.trail[k - 1].y);
+          ctx.lineTo(d.trail[k].x, d.trail[k].y);
+          ctx.stroke();
+        }
+      }
+
+      const pulse = 0.55 + 0.45 * Math.sin(t * 7 + d.phase);
+      const visAlpha = (u < 1 ? 0.95 : 0.6) * pulse * (dark ? 1 : 0.55);
+      ctx.globalAlpha = visAlpha;
+      ctx.fillStyle = nvg ? "#9bffbe" : d.color;
+      ctx.beginPath();
+      ctx.arc(dx, dy, u < 1 ? 2.4 : 1.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = visAlpha * 0.28;
+      ctx.beginPath();
+      ctx.arc(dx, dy, u < 1 ? 7.5 : 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- Interactive Sky Sparks on Click / Tap ----------
+  function drawSparks(t, dark, nvg) {
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const sp = sparks[i];
+      const age = t - sp.t;
+      if (age > sp.life || age < 0) { sparks.splice(i, 1); continue; }
+      const u = age / sp.life;
+      const sx = sp.x + sp.vx * age;
+      const sy = sp.y + sp.vy * age + 38 * age * age;
+      ctx.fillStyle = nvg ? "#9bffbe" : dark ? sp.color : "#3c2f4d";
+      ctx.globalAlpha = (1 - u) * 0.9;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.6 * (1 - u * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function drawBackdrop(t, motion, dark, nvg, camX, camY) {
     const S = stage;
-    const px = camX * 0.35, py = camY * 0.35;
+    const px = camX * 0.28, py = camY * 0.28;
     ctx.font = `${bg.h * 0.95}px ${FONT}`;
     ctx.textBaseline = "top";
     ctx.fillStyle = nvg ? "rgb(110, 220, 150)" : dark ? "rgb(195,205,230)" : "rgb(90,95,115)";
@@ -1002,7 +1197,7 @@
         const beam = Math.exp(-Math.pow((u - 0.28 - w * 0.4) * 1.85, 2)) * (1 - w * 0.45);
         const level = v * (0.28 + beam * 0.55);
         if (level < 0.3) continue;
-        ctx.globalAlpha = fade * clamp((level - 0.3) * (dark ? 0.45 : 0.3), 0, 0.22);
+        ctx.globalAlpha = fade * clamp((level - 0.3) * (dark ? 0.42 : 0.28), 0, 0.2);
         ctx.fillText(BG_RAMP[clamp(Math.floor(level * BG_RAMP.length), 1, BG_RAMP.length - 1)], S.x + c * bg.w + px, S.y + r * bg.h + py);
       }
     }
@@ -1010,79 +1205,96 @@
 
     ctx.fillStyle = nvg ? "rgba(145, 255, 185, 0.38)" : dark ? "rgba(255, 225, 240, 0.35)" : "rgba(0,0,0,0.18)";
     for (const d of dust) {
-      const x = S.x + (((d.x + t * 0.004 * d.s) % 1) * S.w + camX * 0.5 + S.w) % S.w;
-      const y = S.y + (((d.y - t * 0.006 * d.s + 1) % 1) * S.h + Math.sin(t * 0.5 + d.p) * 8 + camY * 0.5 + S.h) % S.h;
+      const x = S.x + (((d.x + t * 0.004 * d.s) % 1) * S.w + camX * 0.45 + S.w) % S.w;
+      const y = S.y + (((d.y - t * 0.006 * d.s + 1) % 1) * S.h + Math.sin(t * 0.5 + d.p) * 8 + camY * 0.45 + S.h) % S.h;
       ctx.fillRect(x, y, d.s * 1.8, d.s * 1.8);
     }
   }
 
-  // ---------- Authentic Night FPV Goggles OSD ----------
-  function drawDroneHud(t, fly, roll, diveSpeed, dark, nvg) {
+  // ---------- Foreground Ground Silhouette ----------
+  function drawGround(t, dark, nvg, camX, camY) {
     const S = stage;
-    const compact = S.w < 680;
-    const m = compact ? 12 : 20;
-    const tick = compact ? 10 : 14;
-    const stroke = nvg ? "rgba(130, 255, 175, 0.28)" : dark ? "rgba(255, 225, 240, 0.24)" : "rgba(30, 25, 45, 0.24)";
-    const textCol = nvg ? "rgba(155, 255, 190, 0.68)" : dark ? "rgba(255, 230, 242, 0.56)" : "rgba(30, 25, 45, 0.55)";
+    const baseY = S.h * (S.w < S.h ? 0.905 : 0.895) + camY * 0.95;
+    const pxFar = camX * 0.9;
+    const pxNear = camX * 1.25;
 
     ctx.save();
-    // Subtle Night-Vision / FPV camera sensor scanlines.
-    if (dark) {
-      ctx.fillStyle = nvg ? "rgba(0, 255, 110, 0.035)" : "rgba(255, 255, 255, 0.018)";
-      for (let y = 0; y < S.h; y += 4) ctx.fillRect(0, y, S.w, 1);
+    ctx.fillStyle = nvg ? "#021208" : dark ? "#070914" : "#8994a8";
+    ctx.beginPath();
+    ctx.moveTo(-40, S.h + 20);
+    for (let i = 0; i <= 24; i++) {
+      const u = i / 24;
+      const x = u * (S.w + 80) - 40 + pxFar * 0.5;
+      const hill = Math.sin(u * 4.2 + 0.6) * S.h * 0.018 + Math.cos(u * 9.5) * S.h * 0.006;
+      ctx.lineTo(x, baseY + hill);
+    }
+    ctx.lineTo(S.w + 40, S.h + 20);
+    ctx.closePath();
+    ctx.fill();
+
+    for (let i = 0; i < 12; i++) {
+      const u = 0.08 + (i / 11) * 0.84;
+      const lx = u * S.w + pxFar * 0.5;
+      const ly = baseY + Math.sin(u * 4.2 + 0.6) * S.h * 0.018 + Math.cos(u * 9.5) * S.h * 0.006 + 4;
+      const tw = 0.55 + 0.45 * Math.sin(t * 2.2 + i * 1.7);
+      ctx.fillStyle = nvg ? `rgba(140, 255, 180, ${0.55 * tw})` : `rgba(255, 190, 120, ${0.65 * tw})`;
+      ctx.beginPath(); ctx.arc(lx, ly, 1.8, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Outer corner brackets.
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1;
+    const nearY = baseY + S.h * 0.028;
+    const ridgeY = (u) => nearY + Math.sin(u * 3.1 + 2.1) * S.h * 0.014 + Math.cos(u * 13.0) * S.h * 0.004;
+    ctx.fillStyle = nvg ? "#010803" : dark ? "#020308" : "#242a38";
     ctx.beginPath();
-    ctx.moveTo(m, m + tick); ctx.lineTo(m, m); ctx.lineTo(m + tick, m);
-    ctx.moveTo(S.w - m - tick, m); ctx.lineTo(S.w - m, m); ctx.lineTo(S.w - m, m + tick);
-    ctx.moveTo(m, S.h - m - tick); ctx.lineTo(m, S.h - m); ctx.lineTo(m + tick, S.h - m);
-    ctx.moveTo(S.w - m - tick, S.h - m); ctx.lineTo(S.w - m, S.h - m); ctx.lineTo(S.w - m, S.h - m - tick);
-    ctx.stroke();
+    ctx.moveTo(-40, S.h + 20);
+    for (let i = 0; i <= 28; i++) {
+      const u = i / 28;
+      ctx.lineTo(u * (S.w + 80) - 40 + pxNear * 0.6, ridgeY(u));
+    }
+    ctx.lineTo(S.w + 40, S.h + 20);
+    ctx.closePath();
+    ctx.fill();
 
-    // Tilting Artificial Horizon bars on the left/right periphery (never blocks the face).
-    ctx.save();
-    ctx.translate(S.w * 0.5, S.h * 0.5);
-    ctx.rotate(-roll);
-    ctx.strokeStyle = nvg ? "rgba(130, 255, 175, 0.22)" : dark ? "rgba(255, 225, 240, 0.16)" : "rgba(30, 25, 45, 0.16)";
-    const span = Math.min(S.w * 0.42, 340);
-    ctx.beginPath();
-    ctx.moveTo(-span, 0); ctx.lineTo(-span + 24, 0);
-    ctx.moveTo(span - 24, 0); ctx.lineTo(span, 0);
-    ctx.moveTo(-span + 8, -28); ctx.lineTo(-span + 20, -28);
-    ctx.moveTo(span - 20, -28); ctx.lineTo(span - 8, -28);
-    ctx.moveTo(-span + 8, 28); ctx.lineTo(-span + 20, 28);
-    ctx.moveTo(span - 20, 28); ctx.lineTo(span - 8, 28);
-    ctx.stroke();
+    const trees = [0.04, 0.09, 0.14, 0.86, 0.91, 0.96];
+    for (let i = 0; i < trees.length; i++) {
+      const u = trees[i];
+      const tx = u * S.w + pxNear * 0.6;
+      const ty = ridgeY(u);
+      const h = (18 + (i % 3) * 9) * (S.w < 540 ? 0.85 : 1.15);
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - h);
+      ctx.lineTo(tx - h * 0.36, ty + 8);
+      ctx.lineTo(tx + h * 0.36, ty + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const spectators = [0.45, 0.475, 0.53];
+    for (let i = 0; i < spectators.length; i++) {
+      const u = spectators[i];
+      const sx = u * S.w + pxNear * 0.6;
+      const sy = ridgeY(u);
+      const sh = i === 1 ? 11 : 13;
+      ctx.beginPath();
+      ctx.arc(sx, sy - sh, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(sx - 2.2, sy - sh + 2.5, 4.4, sh);
+    }
     ctx.restore();
+  }
 
-    // Telemetry top-left & top-right (compact on phones so text never collides).
-    const alt = (152 - fly * 116 + Math.sin(t * 0.4) * 1.2 - fpvPilot.y * 0.15).toFixed(1);
-    const spd = Math.round(14 + diveSpeed * 74 + Math.hypot(fpvPilot.vx, fpvPilot.vy) * 12);
-    const hdg = Math.round(((360 + (fpvPilot.x * 0.25 + Math.sin(t * 0.15) * 6)) % 360));
-    const blinkRec = Math.sin(t * 3.5) > -0.3 ? "●" : "○";
-    const modeLabel = compact ? (nvg ? "FPV // NVG" : "NIGHT FPV") : (nvg ? "NIGHT FPV // NVG" : "NIGHT FPV // STARLIGHT");
-
+  function drawEventHud(dark, nvg) {
+    const S = stage;
+    const compact = S.w < 680;
+    ctx.save();
     ctx.font = `${compact ? 9 : 10}px ${FONT}`;
-    ctx.fillStyle = textCol;
-    ctx.textBaseline = "top";
-    ctx.textAlign = "left";
-    ctx.fillText(compact ? `${blinkRec} ${modeLabel}` : `${blinkRec} ${modeLabel}   HDG ${String(hdg).padStart(3, "0")}°`, m + tick + 4, m + 2);
-
-    ctx.textAlign = "right";
-    ctx.fillText(compact ? `ALT ${alt}m · ${spd}km/h · 99%` : `ALT ${alt}m  ·  SPD ${spd} km/h  ·  4S 16.4V  ·  LQ 99%`, S.w - m - tick - 4, m + 2);
-
-    // Bottom control bar (2 clean lines on narrow screens so nothing clips).
+    ctx.fillStyle = nvg ? "rgba(155, 255, 190, 0.58)" : dark ? "rgba(255, 230, 242, 0.52)" : "rgba(240, 244, 250, 0.72)";
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    ctx.globalAlpha = 0.72;
     if (compact) {
-      ctx.fillText("Tap sky / L: next line  ·  N: night-vision", S.w / 2, S.h - m - 13);
-      ctx.fillText("Drag: fly FPV  ·  R: replay  ·  H: HUD", S.w / 2, S.h - m);
+      ctx.fillText("Tap sky / L: morph text drones  ·  N: night-vision", S.w / 2, S.h - 20);
+      ctx.fillText("R: relaunch show  ·  T: theme  ·  H: hide", S.w / 2, S.h - 7);
     } else {
-      ctx.fillText("Arrows / Mouse: fly FPV  ·  Click sky / L: next line  ·  N: night-vision  ·  R: replay  ·  T: theme  ·  H: HUD", S.w / 2, S.h - 14);
+      ctx.fillText("Move mouse / Arrows: look around  ·  Click sky / L: morph text drones  ·  R: relaunch show  ·  N: night-vision  ·  T: theme  ·  H: hide", S.w / 2, S.h - 10);
     }
     ctx.restore();
   }
@@ -1095,23 +1307,23 @@
     bctx.drawImage(canvas, 0, 0, bloom.width, bloom.height);
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = isNvg() ? 0.68 : 0.55;
-    ctx.filter = "blur(5px)";
+    ctx.globalAlpha = isNvg() ? 0.48 : 0.28;
+    ctx.filter = "blur(3.5px)";
     ctx.drawImage(bloom, 0, 0, W, H);
     ctx.restore();
   }
 
   function drawLens(t, dark, nvg) {
     const S = stage, cx = S.x + S.w / 2, cy = S.y + S.h / 2;
-    const vig = ctx.createRadialGradient(cx, cy, S.h * 0.42, cx, cy, S.w * 0.68);
+    const vig = ctx.createRadialGradient(cx, cy, S.h * 0.45, cx, cy, S.w * 0.72);
     vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, nvg ? "rgba(0,12,4,0.68)" : dark ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.2)");
+    vig.addColorStop(1, nvg ? "rgba(0,12,4,0.58)" : dark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.16)");
     ctx.fillStyle = vig;
     ctx.fillRect(S.x, S.y, S.w, S.h);
 
     if (grain) {
       ctx.save();
-      ctx.globalAlpha = nvg ? 0.08 : dark ? 0.045 : 0.05;
+      ctx.globalAlpha = nvg ? 0.07 : dark ? 0.04 : 0.045;
       ctx.globalCompositeOperation = "overlay";
       ctx.translate(Math.random() * 160, Math.random() * 160);
       ctx.fillStyle = grain;
@@ -1131,7 +1343,7 @@
       if (newSettings) settings = newSettings;
       startTime = performance.now();
       lastAutoStep = 0;
-      triggerLineWrite(SKY_WRITE_START, SKY_WRITE_DUR);
+      for (const d of showDrones) d.trail.length = 0;
       if (welcome) welcome.hidden = true;
       build();
     };
@@ -1177,7 +1389,7 @@
     const [[lx, ly], [rx, ry], [, chinY]] = calib.pts;
     const dx = Math.abs(rx - lx), eyeY = (ly + ry) / 2, aspect = image.width / image.height;
     const r3 = (v) => Math.round(v * 1000) / 1000;
-    const ew = r3(dx * 0.45), eh = r3(dx * 0.45 * aspect * 0.42);
+    const ew = r3(dx * 0.48), eh = r3(dx * 0.48 * aspect * 0.34);
     const eyesSet = [{ x: r3(lx), y: r3(ly), w: ew, h: eh }, { x: r3(rx), y: r3(ry), w: ew, h: eh }];
     const faceSet = { x: r3((lx + rx) / 2), y: r3(eyeY + (chinY - eyeY) * 0.25), w: r3(dx), h: r3((chinY - eyeY) * 0.83) };
     settings = Object.assign({}, settings, { eyes: eyesSet, face: faceSet });
@@ -1208,6 +1420,7 @@
     const nowT = (performance.now() - startTime) / 1000;
     if (e.clientY < stage.h * 0.24) nextSkyLine(nowT);
     ripples.push({ x: e.clientX, y: e.clientY, t: nowT });
+    spawnClickSparks(e.clientX, e.clientY, nowT);
   });
   window.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
@@ -1227,12 +1440,13 @@
       out.width = Math.round(stage.w * dpr); out.height = Math.round(stage.h * dpr);
       out.getContext("2d").drawImage(canvas, stage.x * dpr, stage.y * dpr, out.width, out.height, 0, 0, out.width, out.height);
       const a = document.createElement("a");
-      a.download = "night-fpv-ascii-portrait.png"; a.href = out.toDataURL("image/png"); a.click();
+      a.download = "night-drone-show-portrait.png"; a.href = out.toDataURL("image/png"); a.click();
     }
     if (k === "r") {
       startTime = performance.now();
       lastAutoStep = 0;
-      triggerLineWrite(SKY_WRITE_START, SKY_WRITE_DUR);
+      for (const d of showDrones) d.trail.length = 0;
+      arrangeTextDrones(lineOffset, 0, true);
     }
     if (k === "d") debug = !debug;
     if (k === "c") startCalib();
@@ -1244,6 +1458,6 @@
 
   build();
   if (window.PORTRAIT_SRC) load(window.PORTRAIT_SRC);
-  else load("photo/img.webp", null, () => { if (welcome) welcome.hidden = false; });
+  else load("photo/pic.webp", null, () => load("photo/img.png", null, () => { if (welcome) welcome.hidden = false; }));
   requestAnimationFrame(frame);
 })();

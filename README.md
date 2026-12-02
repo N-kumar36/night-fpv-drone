@@ -10,6 +10,10 @@ Follow [@aiwithaarzoo](https://www.instagram.com/aiwithaarzoo/) on Instagram for
 
 ---
 
+node tools/embed-photo.js photo/img.png
+
+
+
 ## 1. Try it in 30 seconds
 
 1. Download this repo (**Code → Download ZIP**, then unzip) or `git clone` it.
