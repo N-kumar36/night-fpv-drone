@@ -655,26 +655,8 @@
           if (u * u + v * v <= 1) { cell.eye = { u, v }; list.push(cell); }
         }
       }
-      // Pick the brightest skin cell just above/below the eye so eyebrows never tint the eyelid.
-      let lid = list[0];
-      for (let r = Math.floor(cy - ry - 2); r <= Math.ceil(cy + ry + 2); r++) {
-        for (let c = Math.floor(cx - rx * 0.6); c <= Math.ceil(cx + rx * 0.6); c++) {
-          const cand = grid[r]?.[c];
-          if (!cand || cand.eye) continue;
-          if (!lid || cand.lum > lid.lum) lid = cand;
-        }
-      }
-      for (const cell of list) cell.eye.lid = lid;
       return { cells: list, cx, cy, rx, ry };
     });
-  }
-
-  function blinkAmount(t) {
-    const period = 4.2;
-    const n = Math.floor(t / period);
-    const local = t - n * period - hash(n, 3) * 1.5;
-    const one = (x) => (x > 0 && x < 0.22 ? Math.sin((x / 0.22) * Math.PI) : 0);
-    return Math.max(one(local), hash(n, 9) > 0.7 ? one(local - 0.3) : 0);
   }
 
   function stepLook(motion) {
@@ -772,7 +754,6 @@
     const targetX = wanderX + (clamp((mx - eyeMidX) / 300, -1, 1) - wanderX) * pres;
     const targetY = wanderY + (clamp((my - eyeMidY) / 300, -1, 1) - wanderY) * pres;
     gaze.x += (targetX - gaze.x) * 0.08; gaze.y += (targetY - gaze.y) * 0.08;
-    const blink = blinkAmount(t);
     const wind = settings.wind || { x: 1, y: 0 };
     const chestX = offsetX + cols * cellW * 0.5;
     const rippleWorld = ripples.map((rp) => { const [x, y] = toWorld(rp.x, rp.y); return { x, y, age: t - rp.t }; });
@@ -831,11 +812,6 @@
       if (cell.eye && p >= 1) {
         const src = grid[cell.r - Math.round(gaze.y * 0.5)]?.[cell.c - Math.round(gaze.x * 1.2)];
         if (src && src.eye && Math.abs(cell.eye.u) < 0.85) { ch = src.ch; color = src.color; }
-        if (blink > 0.04) {
-          const lidLine = -1 + 2.2 * blink + 0.16 * (1 - cell.eye.u * cell.eye.u);
-          if (cell.eye.v < lidLine - 0.28 && cell.eye.lid) { ch = cell.eye.lid.ch; color = cell.eye.lid.color; }
-          else if (cell.eye.v < lidLine + 0.28 && Math.abs(cell.eye.u) < 0.85) { ch = "-"; color = dark ? "#4a3335" : "#222"; }
-        }
       }
 
       if (pres > 0.01) {
@@ -1361,7 +1337,7 @@
     reader.onload = () => {
       const base = window.PORTRAIT_SETTINGS || {};
       load(reader.result, { face: base.face || { x: 0.5, y: 0.42, w: 0.18, h: 0.28 }, wind: base.wind, skyLines: base.skyLines });
-      showToast("Photo loaded. Press <b>C</b> and click your eyes and chin to switch on blinking and eye-tracking.");
+      showToast("Photo loaded. Press <b>C</b> and click your eyes and chin to switch on eye-tracking.");
       setTimeout(() => { if (!calib) showToast(""); }, 8000);
     };
     reader.readAsDataURL(file);
@@ -1398,7 +1374,7 @@
     const code = `eyes: [\n    ${JSON.stringify(eyesSet[0])},\n    ${JSON.stringify(eyesSet[1])}\n  ],\n  face: ${JSON.stringify(faceSet)},`
       .replace(/"(\w+)":/g, "$1: ").replace(/,(?=\w)/g, ", ");
     if (navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
-    showToast(`Done! Blinking and eye-tracking are on. To keep these, paste into the settings in
+    showToast(`Done! Eye-tracking is on. To keep these, paste into the settings in
       <b>my-portrait.js</b> (or portrait.js), replacing the eyes/face lines:<pre>${code}</pre>
       <i>Press D to check the green shapes. Click anywhere to close.</i>`);
     calib = { done: true };
