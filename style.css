@@ -52,3 +52,30 @@ body[data-vision="nvg"][data-theme="dark"] { background: #010904; }
   z-index: 10;
 }
 #toast pre { margin-top: 8px; padding: 8px; background: #000; border-radius: 6px; white-space: pre-wrap; user-select: text; }
+
+#sound-btn {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 225, 240, 0.25);
+  background: rgba(10, 14, 24, 0.65);
+  backdrop-filter: blur(6px);
+  color: rgba(255, 240, 248, 0.88);
+  font: 11px/1.2 ui-monospace, Menlo, monospace;
+  cursor: pointer;
+  z-index: 9;
+  transition: background 0.2s, border-color 0.2s, opacity 0.2s;
+}
+#sound-btn:hover { background: rgba(24, 30, 48, 0.85); border-color: rgba(255, 225, 240, 0.5); }
+#sound-btn[hidden] { display: none; }
+body[data-theme="paper"] #sound-btn {
+  background: rgba(255, 255, 255, 0.72);
+  color: #221a29;
+  border-color: rgba(40, 30, 60, 0.22);
+}
+body[data-vision="nvg"][data-theme="dark"] #sound-btn {
+  color: #baffcf;
+  border-color: rgba(130, 255, 175, 0.3);
+}

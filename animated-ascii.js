@@ -20,12 +20,17 @@
   const SKY_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
   const CHAR_ASPECT = 0.66;
   const CHAR_SIZE = 5.4;
+  const GROUND_BLAST_T = 0.45;
+  const SHELL_LAUNCH_T = 0.52;
+  const SKY_BLAST_T = 2.05;
   const LAUNCH_SECONDS = 1.65;
-  const SKY_WRITE_START = 0.2;
-  const SKY_MORPH_DUR = 1.35;
-  const PORTRAIT_FORM_START = 1.25;
-  const PORTRAIT_FORM_DUR = 2.6;
-  const LINE_INTERVAL = 9.0;
+  const SKY_WRITE_START = 2.12;
+  const SKY_MORPH_DUR = 1.45;
+  const PORTRAIT_FORM_START = 2.45;
+  const PORTRAIT_FORM_DUR = 2.35;
+  const SKY_SETTLE_START = 2.65;
+  const SKY_SETTLE_DUR = 1.85;
+  const LINE_INTERVAL = 11.5;
   const DEFAULT_SKY_LINES = [
     "Even the stars get jealous when you look up.",
     "Careful — one smile from you and the whole sky forgets how to breathe.",
@@ -63,6 +68,11 @@
   const sparks = [];
   const keysDown = new Set();
   const viewerLook = { x: 0, y: 0, vx: 0, vy: 0 };
+  const soundBtn = document.getElementById("sound-btn");
+  let audioCtx = null;
+  let noiseBuf = null;
+  let soundMuted = localStorage.getItem("ascii-muted") === "1";
+  const sfxFired = { fuse: false, ground: false, launch: false, blast: false };
 
   const hash = (a, b, c = 0) => {
     const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
@@ -125,6 +135,196 @@
 
   function isNvg() {
     return theme === "dark" && visionMode === "nvg";
+  }
+
+  // ---------- Procedural Web Audio Sky-Shot Sound Engine ----------
+  function updateSoundBtn() {
+    if (!soundBtn) return;
+    soundBtn.hidden = !showHud;
+    if (soundMuted) soundBtn.textContent = "🔇 Muted (M)";
+    else if (!audioCtx || audioCtx.state !== "running") soundBtn.textContent = "🔊 Play with Sound";
+    else soundBtn.textContent = "🔊 Sound On (M)";
+  }
+
+  function ensureAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!audioCtx) {
+      audioCtx = new AC();
+      const len = Math.floor(audioCtx.sampleRate * 2.2);
+      noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().then(updateSoundBtn).catch(() => {});
+    }
+    updateSoundBtn();
+    return audioCtx;
+  }
+
+  function makeNoise(startAt, dur) {
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuf;
+    src.start(startAt);
+    src.stop(startAt + dur + 0.05);
+    return src;
+  }
+
+  function playFuse(dur = 0.44) {
+    if (!audioCtx || audioCtx.state !== "running" || soundMuted) return;
+    const now = audioCtx.currentTime;
+    const src = makeNoise(now, dur);
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.setValueAtTime(3600, now);
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.02, now);
+    g.gain.linearRampToValueAtTime(0.11, now + dur * 0.85);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(hp).connect(g).connect(audioCtx.destination);
+  }
+
+  function playGroundBlast() {
+    if (!audioCtx || audioCtx.state !== "running" || soundMuted) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(36, now + 0.36);
+    const og = audioCtx.createGain();
+    og.gain.setValueAtTime(0.45, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(og).connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.4);
+
+    const n = makeNoise(now, 0.36);
+    const lp = audioCtx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(950, now);
+    lp.frequency.exponentialRampToValueAtTime(120, now + 0.34);
+    const ng = audioCtx.createGain();
+    ng.gain.setValueAtTime(0.36, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    n.connect(lp).connect(ng).connect(audioCtx.destination);
+  }
+
+  function playSkyThrow() {
+    if (!audioCtx || audioCtx.state !== "running" || soundMuted) return;
+    const now = audioCtx.currentTime;
+    const dur = 1.48;
+    const n = makeNoise(now, dur);
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.Q.value = 3.0;
+    bp.frequency.setValueAtTime(480, now);
+    bp.frequency.exponentialRampToValueAtTime(2200, now + dur * 0.55);
+    bp.frequency.exponentialRampToValueAtTime(860, now + dur);
+    const ng = audioCtx.createGain();
+    ng.gain.setValueAtTime(0.02, now);
+    ng.gain.linearRampToValueAtTime(0.22, now + 0.25);
+    ng.gain.exponentialRampToValueAtTime(0.02, now + dur);
+    n.connect(bp).connect(ng).connect(audioCtx.destination);
+
+    // Subtle rising rocket whistle harmonic.
+    const w = audioCtx.createOscillator();
+    w.type = "sine";
+    w.frequency.setValueAtTime(1020, now);
+    w.frequency.exponentialRampToValueAtTime(2050, now + dur * 0.55);
+    w.frequency.exponentialRampToValueAtTime(1480, now + dur);
+    const wg = audioCtx.createGain();
+    wg.gain.setValueAtTime(0.002, now);
+    wg.gain.linearRampToValueAtTime(0.036, now + 0.3);
+    wg.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    w.connect(wg).connect(audioCtx.destination);
+    w.start(now); w.stop(now + dur + 0.02);
+  }
+
+  function playSkyBlast() {
+    if (!audioCtx || audioCtx.state !== "running" || soundMuted) return;
+    const now = audioCtx.currentTime;
+    // Deep aerial boom.
+    const sub = audioCtx.createOscillator();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(112, now);
+    sub.frequency.exponentialRampToValueAtTime(22, now + 0.85);
+    const sg = audioCtx.createGain();
+    sg.gain.setValueAtTime(0.55, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    sub.connect(sg).connect(audioCtx.destination);
+    sub.start(now); sub.stop(now + 0.92);
+
+    // Full-sky echoing explosion roar.
+    const roar = makeNoise(now, 1.55);
+    const lp = audioCtx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(3400, now);
+    lp.frequency.exponentialRampToValueAtTime(140, now + 1.45);
+    const rg = audioCtx.createGain();
+    rg.gain.setValueAtTime(0.52, now);
+    rg.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
+    roar.connect(lp).connect(rg).connect(audioCtx.destination);
+
+    // Sparkling aerial crackle tail across the embers.
+    for (let i = 0; i < 14; i++) {
+      const delay = 0.14 + hash(i, 9, 4) * 1.15;
+      const snap = makeNoise(now + delay, 0.05);
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.Q.value = 4.5;
+      bp.frequency.value = 2800 + hash(i, 3, 7) * 3400;
+      const pg = audioCtx.createGain();
+      pg.gain.setValueAtTime(0.09 * (1 - delay / 1.5), now + delay);
+      pg.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.045);
+      snap.connect(bp).connect(pg).connect(audioCtx.destination);
+    }
+  }
+
+  function playClickSpark() {
+    if (!audioCtx || audioCtx.state !== "running" || soundMuted) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.18);
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.06, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    osc.connect(g).connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.2);
+  }
+
+  function playMorphWhoosh() {
+    if (!audioCtx || audioCtx.state !== "running" || soundMuted) return;
+    const now = audioCtx.currentTime;
+    const n = makeNoise(now, 0.75);
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.Q.value = 2.4;
+    bp.frequency.setValueAtTime(650, now);
+    bp.frequency.exponentialRampToValueAtTime(1450, now + 0.35);
+    bp.frequency.exponentialRampToValueAtTime(520, now + 0.75);
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.005, now);
+    g.gain.linearRampToValueAtTime(0.06, now + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+    n.connect(bp).connect(g).connect(audioCtx.destination);
+  }
+
+  function syncSkyShotAudio(t) {
+    if (!audioCtx || audioCtx.state !== "running" || soundMuted) return;
+    if (!sfxFired.fuse && t >= 0.02 && t < GROUND_BLAST_T) { sfxFired.fuse = true; playFuse(GROUND_BLAST_T - t); }
+    if (!sfxFired.ground && t >= GROUND_BLAST_T && t < GROUND_BLAST_T + 0.35) { sfxFired.ground = true; playGroundBlast(); }
+    if (!sfxFired.launch && t >= SHELL_LAUNCH_T && t < SKY_BLAST_T - 0.3) { sfxFired.launch = true; playSkyThrow(); }
+    if (!sfxFired.blast && t >= SKY_BLAST_T && t < SKY_BLAST_T + 0.45) { sfxFired.blast = true; playSkyBlast(); }
+  }
+
+  function replayShow() {
+    startTime = performance.now();
+    lastAutoStep = 0;
+    sfxFired.fuse = sfxFired.ground = sfxFired.launch = sfxFired.blast = false;
+    for (const d of showDrones) d.trail.length = 0;
+    arrangeTextDrones(lineOffset, 0, true);
   }
 
   function spawnClickSparks(x, y, tNow) {
@@ -214,8 +414,9 @@
         sx = pick.x;
         sy = pick.y;
       } else {
-        sx = S.w * (0.16 + hash(i, 7, 3) * 0.68);
-        sy = groundY + hash(i, 9, 2) * 14;
+        // Burst directly outward from the sky-blast epicenter!
+        sx = S.w * 0.5 + (hash(i, 7, 3) - 0.5) * 24;
+        sy = centerY + (hash(i, 9, 2) - 0.5) * 24;
       }
       nextDrones.push({
         sx, sy,
@@ -224,7 +425,7 @@
         px: sx, py: sy,
         dx: sx, dy: sy,
         u: tgt.u,
-        delay: fromGround ? tgt.u * 0.35 + seed * 0.22 : tgt.u * 0.32 + seed * 0.18,
+        delay: fromGround ? seed * 0.28 : tgt.u * 0.32 + seed * 0.18,
         seed,
         color: DRONE_COLORS[i % DRONE_COLORS.length],
         boost: 0
@@ -245,6 +446,7 @@
     lineOffset += 1;
     const autoStep = Math.floor(Math.max(0, tNow) / LINE_INTERVAL);
     arrangeTextDrones(autoStep + lineOffset, tNow, false);
+    playMorphWhoosh();
   }
 
   // ---------- Layout: sky portrait rising above the ground horizon ----------
@@ -421,10 +623,10 @@
         cell.hair = fd > 1 && lum < 0.33 && !onBody ? clamp((fd - 1) * 1.4, 0, 1) * smooth(fcy - face.h * rows, rows * 0.7, r) : 0;
         cell.body = r / rows;
         cell.seed = hash(r, c, 7);
-        // Portrait drones launch from the hillside and fly upward into formation from face outward.
-        cell.delay = PORTRAIT_FORM_START + clamp(fd / 3.2, 0, 1) * (PORTRAIT_FORM_DUR - 0.85) + cell.seed * 0.38;
-        cell.launchDx = (hash(c, r, 19) - 0.5) * stage.w * 0.24;
-        cell.launchDy = (stage.h * 0.93 - (offsetY + r * cellH)) * (0.45 + hash(r, c, 23) * 0.4);
+        // Portrait cells burst outward from the sky-blast epicenter and assemble into the image.
+        cell.delay = PORTRAIT_FORM_START + clamp(fd / 3.2, 0, 1) * (PORTRAIT_FORM_DUR - 0.85) + cell.seed * 0.35;
+        cell.launchDx = stage.w * 0.5 - (offsetX + c * cellW) + (hash(c, r, 19) - 0.5) * 46;
+        cell.launchDy = stage.h * 0.34 - (offsetY + r * cellH) + (hash(r, c, 23) - 0.5) * 46;
         cell.swirl = (hash(c, r, 31) - 0.5) * 55;
 
         if (inHand && fingers.length) {
@@ -699,23 +901,45 @@
     const ptrNx = W > 0 ? clamp((mouse.sx - W / 2) / (W / 2), -1, 1) * mouse.presence : 0;
     const ptrNy = H > 0 ? clamp((mouse.sy - H / 2) / (H / 2), -1, 1) * mouse.presence : 0;
 
-    const tiltUp = calib && !calib.done ? 1 : easeOut(t / 2.6);
-    const camX = (Math.sin(t * 0.18) * 6 - ptrNx * 14 - viewerLook.x * 0.65) * motion;
-    const camY = (-S.h * 0.06 * (1 - tiltUp) + Math.cos(t * 0.15) * 4 - ptrNy * 9 - viewerLook.y * 0.5) * motion;
+    // Act 1 (0..0.52s): Aim at the ground fuse & blast.
+    // Act 2 (0.52..2.05s): Track the single sky-shot shell thrown up into the night sky.
+    // Act 3 (2.05..4.5s): Sky blast detonates at (W/2, 0.36H) -> sky text & portrait emerge!
+    const calibOff = (calib && !calib.done) || motion === 0;
+    const upTrack = calibOff ? 1 : easeInOut((t - SHELL_LAUNCH_T) / (SKY_BLAST_T - SHELL_LAUNCH_T));
+    const settle = calibOff ? 1 : easeInOut((t - SKY_SETTLE_START) / SKY_SETTLE_DUR);
+    const skyPanY = S.h * 0.24 * upTrack * (1 - settle);
+    const groundDropY = calibOff ? 0 : (-S.h * 0.22 * (1 - upTrack) + S.h * 0.26 * upTrack * (1 - settle));
+    const skyZoom = 1 + 0.12 * (1 - settle) * motion;
+    const gShake = (!calibOff && t > GROUND_BLAST_T && t < GROUND_BLAST_T + 0.45)
+      ? Math.exp(-(t - GROUND_BLAST_T) * 9) * 3.5 * Math.sin(t * 55) * motion : 0;
+    const sShake = (!calibOff && t > SKY_BLAST_T && t < SKY_BLAST_T + 0.65)
+      ? Math.exp(-(t - SKY_BLAST_T) * 6.5) * 5.5 * Math.sin(t * 62) * motion : 0;
+    const camX = (Math.sin(t * 0.18) * 6 - ptrNx * 14 - viewerLook.x * 0.65) * motion + gShake + sShake;
+    const camY = (Math.cos(t * 0.15) * 4 - ptrNy * 9 - viewerLook.y * 0.5) * motion - Math.abs(sShake) * 0.6;
 
-    drawSky(t, motion, dark, nvg, camX, camY);
-    drawBackdrop(t, motion, dark, nvg, camX, camY);
+    ctx.save();
+    if (skyZoom !== 1) {
+      ctx.translate(S.w * 0.5, S.h * 0.42);
+      ctx.scale(skyZoom, skyZoom);
+      ctx.translate(-S.w * 0.5, -S.h * 0.42);
+    }
+
+    drawSky(t, motion, dark, nvg, camX, camY, skyPanY, groundDropY);
+    drawBackdrop(t, motion, dark, nvg, camX, camY + skyPanY * 0.45);
 
     for (let i = ripples.length - 1; i >= 0; i--) if (t - ripples[i].t > 2.5) ripples.splice(i, 1);
 
-    drawDroneTextShow(t, motion, dark, nvg, camX, camY);
+    if (!calibOff) syncSkyShotAudio(t);
+    drawDroneTextShow(t, motion, dark, nvg, camX, camY + skyPanY * 1.9);
 
-    if (cells.length) drawPortrait(t, motion, dark, nvg, camX, camY);
-    if (motion > 0) drawAmbientDrones(t, dark, nvg, camX, camY);
+    if (cells.length) drawPortrait(t, motion, dark, nvg, camX, camY + groundDropY * 0.35);
+    if (motion > 0) drawAmbientDrones(t, dark, nvg, camX, camY, skyPanY);
+    if (!calibOff) drawSkyShot(t, dark, nvg, camX, camY, skyPanY, groundDropY);
     drawSparks(t, dark, nvg);
+    ctx.restore();
 
     if (dark) drawBloom(W, H);
-    drawGround(t, dark, nvg, camX, camY);
+    drawGround(t, dark, nvg, camX, camY + groundDropY);
     if (showHud) drawEventHud(dark, nvg);
     drawLens(t, dark, nvg);
     ctx.restore();
@@ -885,7 +1109,7 @@
   }
 
   // ---------- Night Sky & Event Searchlights ----------
-  function drawSky(t, motion, dark, nvg, camX, camY) {
+  function drawSky(t, motion, dark, nvg, camX, camY, skyPanY, groundDropY) {
     const S = stage;
     const grad = ctx.createLinearGradient(0, S.y, 0, S.y + S.h);
     if (nvg) {
@@ -908,22 +1132,40 @@
     ctx.fillStyle = grad;
     ctx.fillRect(S.x, S.y, S.w, S.h);
 
-    const haloX = S.w * 0.5 + camX * 0.25, haloY = S.h * 0.14 + camY * 0.25;
-    const halo = ctx.createRadialGradient(haloX, haloY, 0, haloX, haloY, Math.max(S.w, S.h) * 0.42);
-    halo.addColorStop(0, nvg ? "rgba(80, 255, 140, 0.11)" : dark ? "rgba(255, 130, 175, 0.11)" : "rgba(255, 190, 170, 0.28)");
-    halo.addColorStop(0.45, nvg ? "rgba(30, 180, 110, 0.05)" : dark ? "rgba(110, 145, 255, 0.06)" : "rgba(180, 205, 240, 0.15)");
+    const haloX = S.w * 0.5 + camX * 0.25, haloY = S.h * 0.14 + camY * 0.25 + skyPanY;
+    const halo = ctx.createRadialGradient(haloX, haloY, 0, haloX, haloY, Math.max(S.w, S.h) * 0.45);
+    halo.addColorStop(0, nvg ? "rgba(80, 255, 140, 0.14)" : dark ? "rgba(255, 130, 185, 0.14)" : "rgba(255, 190, 170, 0.28)");
+    halo.addColorStop(0.45, nvg ? "rgba(30, 180, 110, 0.06)" : dark ? "rgba(110, 150, 255, 0.08)" : "rgba(180, 205, 240, 0.15)");
     halo.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = halo;
     ctx.fillRect(S.x, S.y, S.w, S.h);
 
-    const starPx = camX * 0.14, starPy = camY * 0.14;
+    // Sweeping celestial aurora / twilight gradient bands across the sky air.
+    if (dark) {
+      const a1x = S.w * (0.3 + Math.sin(t * 0.12) * 0.08) + camX * 0.2;
+      const a1y = S.h * 0.22 + skyPanY * 0.7;
+      const aur1 = ctx.createRadialGradient(a1x, a1y, 0, a1x, a1y, S.w * 0.55);
+      aur1.addColorStop(0, nvg ? "rgba(65, 255, 155, 0.08)" : "rgba(95, 175, 255, 0.08)");
+      aur1.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = aur1;
+      ctx.fillRect(S.x, S.y, S.w, S.h);
+
+      const a2x = S.w * (0.72 + Math.cos(t * 0.1) * 0.08) + camX * 0.2;
+      const a2y = S.h * 0.18 + skyPanY * 0.8;
+      const aur2 = ctx.createRadialGradient(a2x, a2y, 0, a2x, a2y, S.w * 0.48);
+      aur2.addColorStop(0, nvg ? "rgba(120, 255, 170, 0.07)" : "rgba(255, 115, 185, 0.07)");
+      aur2.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = aur2;
+      ctx.fillRect(S.x, S.y, S.w, S.h);
+    }
+
+    const starPx = camX * 0.14, starPy = camY * 0.14 + skyPanY * 0.45;
     ctx.textBaseline = "middle";
     ctx.textAlign = "center";
     for (const st of stars) {
       const twinkle = 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(t * st.speed * motion + st.phase));
       const sx = ((st.x * S.w + starPx) % S.w + S.w) % S.w;
-      const sy = st.y * S.h + starPy * 0.6;
-      if (sy < -10 || sy > S.h * 0.92) continue;
+      const sy = ((st.y * S.h + starPy * 0.6) % S.h + S.h) % S.h;
       ctx.font = `${st.size}px ${FONT}`;
       ctx.globalAlpha = twinkle * (dark ? 0.85 : 0.36);
       ctx.fillStyle = nvg
@@ -934,51 +1176,56 @@
       ctx.fillText(st.glyph, sx, sy);
     }
 
+    const beamBaseY = S.h * 0.92 + groundDropY;
     const beams = [
       { bx: S.w * 0.24, tx: S.w * 0.40 + camX * 0.3, w: S.w * 0.13 },
       { bx: S.w * 0.76, tx: S.w * 0.60 + camX * 0.3, w: S.w * 0.13 }
     ];
-    const bAlpha = smooth(0, 2.2, t) * (dark ? 0.042 : 0.07);
-    for (let i = 0; i < beams.length; i++) {
-      const b = beams[i];
-      const sway = Math.sin(t * 0.28 + i * 2.1) * S.w * 0.04;
-      const bGrad = ctx.createLinearGradient(b.bx, S.h * 0.92, b.tx + sway, S.h * 0.12);
-      bGrad.addColorStop(0, nvg ? `rgba(110, 255, 165, ${bAlpha * 1.4})` : dark ? `rgba(170, 205, 255, ${bAlpha * 1.3})` : `rgba(255, 255, 255, ${bAlpha})`);
-      bGrad.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = bGrad;
-      ctx.beginPath();
-      ctx.moveTo(b.bx - 14, S.h * 0.93);
-      ctx.lineTo(b.bx + 14, S.h * 0.93);
-      ctx.lineTo(b.tx + sway + b.w, S.h * 0.06);
-      ctx.lineTo(b.tx + sway - b.w, S.h * 0.06);
-      ctx.closePath();
-      ctx.fill();
+    const bAlpha = smooth(SKY_BLAST_T, SKY_BLAST_T + 1.8, t) * (dark ? 0.042 : 0.07);
+    if (bAlpha > 0.002) {
+      for (let i = 0; i < beams.length; i++) {
+        const b = beams[i];
+        const sway = Math.sin(t * 0.28 + i * 2.1) * S.w * 0.04;
+        const bGrad = ctx.createLinearGradient(b.bx, beamBaseY, b.tx + sway, S.h * 0.12);
+        bGrad.addColorStop(0, nvg ? `rgba(110, 255, 165, ${bAlpha * 1.4})` : dark ? `rgba(170, 205, 255, ${bAlpha * 1.3})` : `rgba(255, 255, 255, ${bAlpha})`);
+        bGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = bGrad;
+        ctx.beginPath();
+        ctx.moveTo(b.bx - 14, beamBaseY);
+        ctx.lineTo(b.bx + 14, beamBaseY);
+        ctx.lineTo(b.tx + sway + b.w, S.h * 0.06);
+        ctx.lineTo(b.tx + sway - b.w, S.h * 0.06);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
-    const cycle = 5.4;
-    const idx = Math.floor(t / cycle);
-    const local = t - idx * cycle;
-    if (local > 0.4 && local < 1.35) {
-      const prog = (local - 0.4) / 0.95;
-      const startX = S.w * (0.15 + hash(idx, 1) * 0.55) + starPx;
-      const startY = S.h * (0.04 + hash(idx, 2) * 0.16) + starPy;
-      const dx = (hash(idx, 3) > 0.5 ? 1 : -1) * 260, dy = 95, len = 135;
+    // Shooting stars (including an opening grand sky-shot streak at t ≈ 0.55s).
+    const drawMeteor = (prog, seedIdx) => {
+      const startX = S.w * (0.14 + hash(seedIdx, 1) * 0.58) + starPx;
+      const startY = S.h * (0.04 + hash(seedIdx, 2) * 0.18) + starPy;
+      const dx = (hash(seedIdx, 3) > 0.5 ? 1 : -1) * 280, dy = 98, len = 145;
       const hx = startX + dx * prog, hy = startY + dy * prog;
-      const tx = hx - (dx / 260) * len * (1 - prog * 0.3);
-      const ty = hy - (dy / 260) * len * (1 - prog * 0.3);
+      const tx = hx - (dx / 280) * len * (1 - prog * 0.3);
+      const ty = hy - (dy / 280) * len * (1 - prog * 0.3);
       const sGrad = ctx.createLinearGradient(tx, ty, hx, hy);
       sGrad.addColorStop(0, "rgba(255,255,255,0)");
       sGrad.addColorStop(1, nvg
-        ? `rgba(160, 255, 195, ${0.85 * Math.sin(prog * Math.PI)})`
+        ? `rgba(160, 255, 195, ${0.88 * Math.sin(prog * Math.PI)})`
         : dark
-          ? `rgba(255, 225, 240, ${0.85 * Math.sin(prog * Math.PI)})`
+          ? `rgba(255, 225, 240, ${0.88 * Math.sin(prog * Math.PI)})`
           : `rgba(80, 60, 100, ${0.45 * Math.sin(prog * Math.PI)})`);
       ctx.save();
       ctx.strokeStyle = sGrad;
       ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(hx, hy); ctx.stroke();
       ctx.restore();
-    }
+    };
+    if (t > 0.5 && t < 1.55) drawMeteor((t - 0.5) / 1.05, 77);
+    const cycle = 5.4;
+    const idx = Math.floor(t / cycle);
+    const local = t - idx * cycle;
+    if (local > 0.4 && local < 1.35) drawMeteor((local - 0.4) / 0.95, idx);
     ctx.textAlign = "left";
     ctx.globalAlpha = 1;
   }
@@ -993,6 +1240,18 @@
     const settled = calib && !calib.done ? 1 : smooth(0.55, 1.0, (t - textState.morphStart) / textState.morphDur);
 
     ctx.save();
+    // Grand expanding starlight ring pulse right as the sky message locks into formation.
+    const ringT = (t - textState.morphStart - textState.morphDur * 0.8) / 1.35;
+    if (ringT > 0 && ringT < 1 && !(calib && !calib.done)) {
+      const rx = stage.w * (0.14 + easeOut(ringT) * 0.34);
+      const ry = rx * 0.24;
+      ctx.strokeStyle = nvg ? "rgba(130, 255, 175, 0.4)" : dark ? "rgba(255, 195, 230, 0.38)" : "rgba(70, 50, 90, 0.22)";
+      ctx.globalAlpha = Math.sin(ringT * Math.PI) * 0.65;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(stage.w * 0.5 + px, textState.centerY + py, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     // Crisp luminous core fades in smoothly once the drones lock into letter formation.
     if (settled > 0.01 && textState.rowsText.length) {
       ctx.save();
@@ -1083,28 +1342,180 @@
     ctx.restore();
   }
 
-  // ---------- Perimeter Show Drones (launching from ground & framing the sky portrait) ----------
-  function drawAmbientDrones(t, dark, nvg, camX, camY) {
+  // ---------- Single Sky-Shot Grenade: Ground Blast -> Throw to Sky -> Sky Blast ----------
+  function drawSkyShot(t, dark, nvg, camX, camY, skyPanY, groundDropY) {
+    if (t > SKY_BLAST_T + 1.85) return;
     const S = stage;
-    const groundLaunchY = S.h * 0.93;
+    const baseY = S.h * (S.w < S.h ? 0.905 : 0.895) + camY * 0.95 + groundDropY;
+    const nearY = baseY + S.h * 0.028;
+    const gx = S.w * 0.5 + camX * 0.75;
+    const gy = nearY + Math.sin(0.5 * 3.1 + 2.1) * S.h * 0.014 + Math.cos(0.5 * 13.0) * S.h * 0.004 - 4;
+    const bx = S.w * 0.5 + camX * 0.42;
+    const by = S.h * 0.12 + skyPanY + camY * 0.52;
+
+    const shellPos = (atT) => {
+      const u = easeOut(clamp((atT - SHELL_LAUNCH_T) / (SKY_BLAST_T - SHELL_LAUNCH_T), 0, 1));
+      const curve = Math.sin(u * Math.PI) * S.w * 0.032;
+      return [gx + (bx - gx) * u + curve, gy + (by - gy) * u];
+    };
+
+    ctx.save();
+    // 1. Sizzling fuse on the ground before detonation.
+    if (t < GROUND_BLAST_T + 0.08) {
+      const fPulse = 0.6 + 0.4 * Math.sin(t * 48);
+      ctx.fillStyle = nvg ? "#baffcf" : "#ffd88a";
+      ctx.globalAlpha = fPulse;
+      ctx.beginPath(); ctx.arc(gx, gy, 3.2 + fPulse * 2, 0, Math.PI * 2); ctx.fill();
+      for (let i = 0; i < 8; i++) {
+        const ang = -Math.PI * hash(i, Math.floor(t * 24), 5);
+        const r = 6 + hash(i, Math.floor(t * 30), 2) * 18;
+        ctx.globalAlpha = 0.75;
+        ctx.beginPath(); ctx.arc(gx + Math.cos(ang) * r, gy + Math.sin(ang) * r, 1.3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // 2. Ground blast flash, shockwave, and fountain of embers.
+    if (t >= GROUND_BLAST_T && t < GROUND_BLAST_T + 0.85) {
+      const age = t - GROUND_BLAST_T;
+      const u = age / 0.85;
+      const gR = 24 + easeOut(u) * 145;
+      const gFlash = ctx.createRadialGradient(gx, gy, 0, gx, gy, gR);
+      gFlash.addColorStop(0, nvg ? `rgba(195,255,215,${(1 - u) * 0.9})` : `rgba(255,245,210,${(1 - u) * 0.95})`);
+      gFlash.addColorStop(0.35, nvg ? `rgba(80,255,140,${(1 - u) * 0.55})` : `rgba(255,145,55,${(1 - u) * 0.65})`);
+      gFlash.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = gFlash;
+      ctx.fillRect(gx - gR, gy - gR, gR * 2, gR * 2);
+
+      ctx.strokeStyle = nvg ? "rgba(150,255,190,0.65)" : "rgba(255,205,130,0.75)";
+      ctx.globalAlpha = (1 - u) * 0.8;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(gx, gy, gR * 0.9, gR * 0.34, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (let i = 0; i < 32; i++) {
+        const ang = -Math.PI * (0.08 + hash(i, 4, 1) * 0.84);
+        const spd = 110 + hash(i, 7, 2) * 230;
+        const ex = gx + Math.cos(ang) * spd * age;
+        const ey = gy + Math.sin(ang) * spd * age + 260 * age * age;
+        ctx.fillStyle = nvg ? "#9bffbe" : (i % 2 === 0 ? "#ffd27d" : "#ff8d4a");
+        ctx.globalAlpha = (1 - u) * 0.92;
+        ctx.beginPath(); ctx.arc(ex, ey, 1.8 * (1 - u * 0.5), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // 3. Single blazing sky-shot shell thrown up to the sky apex.
+    if (t >= SHELL_LAUNCH_T && t <= SKY_BLAST_T) {
+      const [sx, sy] = shellPos(t);
+      // Blazing comet tail sampled along recent flight path.
+      for (let k = 1; k <= 14; k++) {
+        const dt = k * 0.016;
+        if (t - dt < SHELL_LAUNCH_T) break;
+        const [tx, ty] = shellPos(t - dt);
+        const [px, py] = shellPos(t - dt + 0.016);
+        const a = 1 - k / 15;
+        ctx.strokeStyle = nvg ? `rgba(145,255,180,${a * 0.85})` : `rgba(255,195,120,${a * 0.9})`;
+        ctx.lineWidth = 3.6 * a;
+        ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(px, py); ctx.stroke();
+      }
+      // Shedding embers along the ascent.
+      for (let i = 0; i < 16; i++) {
+        const lag = (i / 16) * 0.28;
+        if (t - lag < SHELL_LAUNCH_T) continue;
+        const [ex, ey] = shellPos(t - lag);
+        const driftX = (hash(i, 11) - 0.5) * 24 * (lag / 0.28);
+        const driftY = lag * 55;
+        ctx.fillStyle = nvg ? "#9bffbe" : "#ffe19e";
+        ctx.globalAlpha = (1 - lag / 0.28) * 0.85;
+        ctx.beginPath(); ctx.arc(ex + driftX, ey + driftY, 1.4, 0, Math.PI * 2); ctx.fill();
+      }
+      // Bright glowing shell core.
+      const coreGlow = ctx.createRadialGradient(sx, sy, 0, sx, sy, 20);
+      coreGlow.addColorStop(0, "#ffffff");
+      coreGlow.addColorStop(0.35, nvg ? "rgba(130,255,175,0.8)" : "rgba(255,205,130,0.85)");
+      coreGlow.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = coreGlow;
+      ctx.globalAlpha = 1;
+      ctx.fillRect(sx - 20, sy - 20, 40, 40);
+    }
+
+    // 4. Huge Sky Blast at apex: flash, concentric shockwaves, and 96 radial firework embers.
+    if (t >= SKY_BLAST_T) {
+      const age = t - SKY_BLAST_T;
+      const u = clamp(age / 1.5, 0, 1);
+      if (u < 0.55) {
+        const fu = u / 0.55;
+        const bR = Math.min(S.w, S.h) * (0.14 + easeOut(fu) * 0.42);
+        const sFlash = ctx.createRadialGradient(bx, by, 0, bx, by, bR);
+        sFlash.addColorStop(0, nvg ? `rgba(220,255,230,${(1 - fu) * 0.95})` : `rgba(255,250,240,${(1 - fu) * 0.95})`);
+        sFlash.addColorStop(0.28, nvg ? `rgba(95,255,155,${(1 - fu) * 0.55})` : `rgba(255,155,210,${(1 - fu) * 0.55})`);
+        sFlash.addColorStop(0.65, nvg ? `rgba(40,180,105,${(1 - fu) * 0.2})` : `rgba(120,195,255,${(1 - fu) * 0.22})`);
+        sFlash.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = sFlash;
+        ctx.fillRect(bx - bR, by - bR, bR * 2, bR * 2);
+      }
+
+      // Double expanding aerial shockwave rings.
+      for (let ring = 0; ring < 2; ring++) {
+        const ru = clamp((age - ring * 0.09) / 0.85, 0, 1);
+        if (ru <= 0 || ru >= 1) continue;
+        const rr = Math.min(S.w, S.h) * (0.06 + easeOut(ru) * (0.38 + ring * 0.12));
+        ctx.strokeStyle = nvg ? "#9bffbe" : (ring === 0 ? "#fff4dc" : "#ffb5df");
+        ctx.globalAlpha = (1 - ru) * 0.7;
+        ctx.lineWidth = 2.2 * (1 - ru);
+        ctx.beginPath(); ctx.arc(bx, by, rr, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      // 96 radial firework embers bursting across the night sky.
+      for (let i = 0; i < 96; i++) {
+        const ang = (i / 96) * Math.PI * 2 + hash(i, 5, 1) * 0.22;
+        const tier = i % 3 === 0 ? 1.0 : i % 3 === 1 ? 0.72 : 0.45;
+        const spd = (150 + hash(i, 8, 3) * 260) * tier * (S.w < 600 ? 0.68 : 1.0);
+        const drag = 1 - Math.exp(-age * 2.2);
+        const dist = (spd / 2.2) * drag;
+        const ex = bx + Math.cos(ang) * dist;
+        const ey = by + Math.sin(ang) * dist + 72 * age * age;
+        const prevAge = Math.max(0, age - 0.055);
+        const pDist = (spd / 2.2) * (1 - Math.exp(-prevAge * 2.2));
+        const px = bx + Math.cos(ang) * pDist;
+        const py = by + Math.sin(ang) * pDist + 72 * prevAge * prevAge;
+
+        const col = nvg ? "#9bffbe" : DRONE_COLORS[i % DRONE_COLORS.length];
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = (1 - u) * 0.85;
+        ctx.lineWidth = 1.6 * (1 - u * 0.4);
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.globalAlpha = (1 - u) * 0.95;
+        ctx.beginPath(); ctx.arc(ex, ey, 1.4 * (1 - u * 0.4), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // ---------- Perimeter Show Drones (orbiting gently after the sky blast) ----------
+  function drawAmbientDrones(t, dark, nvg, camX, camY, skyPanY) {
+    const S = stage;
 
     for (let i = 0; i < showDrones.length; i++) {
       const d = showDrones[i];
-      const u = easeInOut((t - d.delay) / LAUNCH_SECONDS);
+      const launchAt = SKY_BLAST_T + 0.15 + d.delay * 0.8;
+      const u = easeInOut((t - launchAt) / LAUNCH_SECONDS);
       if (u <= 0) continue;
 
-      const gx = S.w * d.groundX + camX * 1.1;
-      const gy = groundLaunchY + camY * 0.9;
+      const gx = S.w * 0.5 + (hash(i, 1, 9) - 0.5) * 32 + camX * 0.42;
+      const gy = S.h * 0.12 + skyPanY + camY * 0.52;
       const tx = S.w * d.targetX + Math.cos(t * d.orbitSpeed + d.phase) * S.w * d.orbitR + camX * 0.65;
       const ty = S.h * d.targetY + Math.sin(t * d.orbitSpeed * 0.8 + d.phase) * S.h * (d.orbitR * 0.65) + camY * 0.65;
 
-      const arc = Math.sin(u * Math.PI) * (i % 2 === 0 ? 1 : -1) * S.w * 0.05;
+      const arc = Math.sin(u * Math.PI) * (i % 2 === 0 ? 1 : -1) * S.w * 0.06;
       const dx = gx + (tx - gx) * u + arc;
       const dy = gy + (ty - gy) * u;
 
-      if (t < LAUNCH_SECONDS + 1.0) {
+      if (t < launchAt + LAUNCH_SECONDS + 1.0) {
         d.trail.push({ x: dx, y: dy });
-        if (d.trail.length > 14) d.trail.shift();
+        if (d.trail.length > 16) d.trail.shift();
       } else if (d.trail.length) {
         d.trail.shift();
       }
@@ -1267,10 +1678,10 @@
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
     if (compact) {
-      ctx.fillText("Tap sky / L: morph text drones  ·  N: night-vision", S.w / 2, S.h - 20);
-      ctx.fillText("R: relaunch show  ·  T: theme  ·  H: hide", S.w / 2, S.h - 7);
+      ctx.fillText("Tap sky / L: morph text  ·  M: mute  ·  N: night-vision", S.w / 2, S.h - 20);
+      ctx.fillText("R: replay shot  ·  T: theme  ·  H: hide", S.w / 2, S.h - 7);
     } else {
-      ctx.fillText("Move mouse / Arrows: look around  ·  Click sky / L: morph text drones  ·  R: relaunch show  ·  N: night-vision  ·  T: theme  ·  H: hide", S.w / 2, S.h - 10);
+      ctx.fillText("Move mouse / Arrows: look around  ·  Click sky / L: morph text  ·  R: replay shot  ·  M: mute  ·  N: night-vision  ·  T: theme  ·  H: hide", S.w / 2, S.h - 10);
     }
     ctx.restore();
   }
@@ -1319,6 +1730,7 @@
       if (newSettings) settings = newSettings;
       startTime = performance.now();
       lastAutoStep = 0;
+      sfxFired.fuse = sfxFired.ground = sfxFired.launch = sfxFired.blast = false;
       for (const d of showDrones) d.trail.length = 0;
       if (welcome) welcome.hidden = true;
       build();
@@ -1389,7 +1801,8 @@
   document.addEventListener("pointerleave", () => { mouse.active = false; });
   window.addEventListener("blur", () => { mouse.active = false; keysDown.clear(); });
   window.addEventListener("pointerdown", (e) => {
-    if (e.target.closest && e.target.closest("#welcome, #toast pre")) return;
+    if (e.target.closest && e.target.closest("#welcome, #toast pre, #sound-btn")) return;
+    ensureAudio();
     if (calib && calib.done) { calib = null; showToast(""); return; }
     if (calib) { calibClick(e.clientX, e.clientY); return; }
     setMouse(e.clientX, e.clientY);
@@ -1397,11 +1810,18 @@
     if (e.clientY < stage.h * 0.24) nextSkyLine(nowT);
     ripples.push({ x: e.clientX, y: e.clientY, t: nowT });
     spawnClickSparks(e.clientX, e.clientY, nowT);
+    playClickSpark();
   });
   window.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
     keysDown.add(k);
+    ensureAudio();
     if (k === "t") { theme = theme === "dark" ? "paper" : "dark"; localStorage.setItem("ascii-theme", theme); applyTheme(); }
+    if (k === "m") {
+      soundMuted = !soundMuted;
+      localStorage.setItem("ascii-muted", soundMuted ? "1" : "0");
+      updateSoundBtn();
+    }
     if (k === "n") {
       visionMode = visionMode === "starlight" ? "nvg" : "starlight";
       localStorage.setItem("ascii-vision", visionMode);
@@ -1409,7 +1829,7 @@
       applyTheme();
     }
     if (k === "l") nextSkyLine((performance.now() - startTime) / 1000);
-    if (k === "h") showHud = !showHud;
+    if (k === "h") { showHud = !showHud; updateSoundBtn(); }
     if (k === "s") {
       const dpr = canvas.width / window.innerWidth;
       const out = document.createElement("canvas");
@@ -1418,20 +1838,36 @@
       const a = document.createElement("a");
       a.download = "night-drone-show-portrait.png"; a.href = out.toDataURL("image/png"); a.click();
     }
-    if (k === "r") {
-      startTime = performance.now();
-      lastAutoStep = 0;
-      for (const d of showDrones) d.trail.length = 0;
-      arrangeTextDrones(lineOffset, 0, true);
-    }
+    if (k === "r") replayShow();
     if (k === "d") debug = !debug;
     if (k === "c") startCalib();
     if (k === "escape" && calib) { calib = null; showToast(""); }
   });
+  if (soundBtn) {
+    soundBtn.addEventListener("click", () => {
+      const wasReady = audioCtx && audioCtx.state === "running";
+      ensureAudio();
+      if (!wasReady) {
+        soundMuted = false;
+        localStorage.setItem("ascii-muted", "0");
+        if (audioCtx && audioCtx.state === "suspended") {
+          audioCtx.resume().then(() => { updateSoundBtn(); replayShow(); }).catch(() => {});
+        } else {
+          updateSoundBtn();
+          replayShow();
+        }
+      } else {
+        soundMuted = !soundMuted;
+        localStorage.setItem("ascii-muted", soundMuted ? "1" : "0");
+        updateSoundBtn();
+      }
+    });
+  }
   window.addEventListener("keyup", (e) => keysDown.delete(e.key.toLowerCase()));
   let resizeTimer;
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(build, 150); });
 
+  updateSoundBtn();
   build();
   if (window.PORTRAIT_SRC) load(window.PORTRAIT_SRC);
   else load("photo/pic.webp", null, () => load("photo/img.png", null, () => { if (welcome) welcome.hidden = false; }));
